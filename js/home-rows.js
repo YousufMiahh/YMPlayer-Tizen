@@ -4,6 +4,7 @@ import * as store from './store.js';
 import * as repo from './repo.js';
 import * as filters from './filters.js';
 import { LIVE, MOVIE, SERIES, EPISODE, key } from './item.js';
+import * as newEps from './new-episodes.js';
 
 /** Card shapes (Cards.Shape). */
 export const POSTER = 'poster';
@@ -63,7 +64,7 @@ export function cwCard(it) {
   const pos = store.position(it); const dur = store.duration(it);
   const progress = dur > 0 ? pos / dur : 0;
   const left = pos > 0 && dur > 0 ? `${fmt(Math.max(0, dur - pos))} left`
-    : it.type === EPISODE && store.isUpNext(it) ? 'Next episode' : null;
+    : it.type === EPISODE && store.isUpNext(it) ? (newEps.is(it) ? 'New episode' : 'Next episode') : null;
   let image = it.icon || null;
   let sub;
   if (it.type === EPISODE) {

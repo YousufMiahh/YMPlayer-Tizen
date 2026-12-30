@@ -1,11 +1,11 @@
 // What changed in this version: the What's New pop-up and the GitHub release notes.
 // Keep it to what fits the pop-up without scrolling: seven short lines.
 export const NOTES = `
-- Smoother: Home's rows glide with far less work for the TV, and pictures load only as you get near them.
-- Missing posters and channel logos: found somewhere else when your provider's don't load.
-- Home: the whole row shows as soon as you land on it, and new rows arriving no longer lose your place.
-- When a preview ends, its picture comes back and you stay on the card.
-- Settings → About: Check for Updates, and how pictures and previews are getting on.
-- Hold OK opens the options as soon as you've held it, not when you let go.
-- Sync with your other devices, encrypted on the TV. Settings → Sync.
+- A new look throughout, with the colours of what you're on behind it.
+- New Episode: a badge on your series when one arrives, and it joins Continue Watching if you're caught up.
+- Home: the card you move to slides to the front of its row, with its details underneath.
+- Search: results as you type, much quicker, and a bigger keyboard with Clear.
+- Player: press ▼ for the buttons (subtitles, episodes, next), ▲ to move along the bar.
+- Settings: sections down the left.
+- More films and series get their pictures and descriptions.
 `;

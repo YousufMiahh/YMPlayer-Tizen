@@ -208,11 +208,11 @@ describe('FilterSettings', () => {
     const { settingsView } = await import('../js/views/settings.js');
     const v = settingsView();
     v.mount(document.getElementById('root'));
-    const heads = [...document.querySelectorAll('.settings-col .section-heading')].map((h) => h.textContent);
-    expect(heads.indexOf("HIDE WHAT YOU DON'T WATCH")).toBe(heads.indexOf('APPEARANCE') + 1);
+    const heads = [...document.querySelectorAll('.set-side .set-tab')].map((h) => h.textContent);
+    expect(heads.indexOf("Hide What You Don't Watch")).toBe(heads.indexOf('Appearance') + 1);
     const val = (k) => document.querySelector(`.srow[data-key="${k}"] .srow-value`).textContent;
-    expect(document.querySelector('.srow[data-key="countries"] .srow-label').textContent).toBe('Countries & Languages');
-    expect(document.querySelector('.srow[data-key="hidden"] .srow-label').textContent).toBe('Hidden Categories');
+    expect(document.querySelector('.srow[data-key="countries"] .srow-label').firstChild.textContent).toBe('Countries & Languages');
+    expect(document.querySelector('.srow[data-key="hidden"] .srow-label').firstChild.textContent).toBe('Hidden Categories');
     expect(val('countries')).toBe('Showing everything');
     expect(val('hidden')).toBe('None');
     v.unmount();

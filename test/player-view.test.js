@@ -940,66 +940,68 @@ describe('finishing, the queue and what plays next', () => {
   });
 });
 
-describe('Netflix-style top row', () => {
+describe('The buttons under the bar', () => {
   const D = 45 * 60000;
   const SEASON = (n) => [1, 2, 3].map((e) => ({ id: String(n * 100 + e), episode_num: e, title: `S${n} Chapter ${e}`, container_extension: 'mp4', season: n }));
   const INFO = { info: { tmdb: '70523' }, episodes: { 1: SEASON(1), 2: SEASON(2) } };
-  const btns = () => [...document.querySelectorAll('.pl-top-btn')];
+  const names = () => [...document.querySelectorAll('.pl-buttons .pl-btn')].map((b) => b.textContent.trim());
+  const on = () => { const b = document.querySelector('.pl-buttons .pl-btn.on'); return b ? b.textContent.trim() || 'Play' : null; };
 
-  it('▲ twice: onto Play From Beginning; ◀ ▶ move; OK on it plays from the start', async () => {
-    vod(EPS, 0, D);
-    shim.tick(600000);
-    expect(visible('.pl-top')).toBe(true); // comes up with the bottom controls
-    expect(btns().length).toBe(4); // Back, Start, Next, Episodes (Settings is under the bar)
-    press(KEY.UP);
-    expect(document.querySelector('.pl-top-btn.on')).toBe(btns()[1]);
-    expect(txt('.pl-top-label')).toBe('PLAY FROM BEGINNING');
-    press(KEY.RIGHT);
-    expect(txt('.pl-top-label')).toBe('NEXT EPISODE');
-    press(KEY.LEFT);
-    press(KEY.ENTER);
-    expect(shim.calls.filter((c) => c.name === 'seekTo').at(-1)).toEqual({ name: 'seekTo', args: [0] });
-    expect(document.querySelector('.pl-top-btn.on')).toBe(null);
-  });
-
-  it('▼: the settings button under the bar; OK opens Subtitles & Audio, ▲ scrubs, Back hides', () => {
+  it('▼ onto the first; ◀ ▶ move; OK on Play From Beginning plays from the start', async () => {
     vod(EPS, 0, D);
     shim.tick(600000);
     press(KEY.DOWN);
-    expect($('.pl-set-btn').classList.contains('on')).toBe(true);
     expect(visible('.pl-vod')).toBe(true);
+    expect(names()).toEqual(['Audio & Subtitles', 'Play From Beginning', '−5', '', '+10', 'Episodes', 'Next Episode  ▸']);
+    expect(on()).toBe('Audio & Subtitles');
+    press(KEY.RIGHT);
+    expect(on()).toBe('Play From Beginning');
+    press(KEY.ENTER); up(KEY.ENTER);
+    expect(shim.calls.filter((c) => c.name === 'seekTo').at(-1)).toEqual({ name: 'seekTo', args: [0] });
+    expect(on()).toBe(null);
+  });
+
+  it('OK on the first opens Subtitles & Audio; ▲ goes along the bar and ▼ back to the buttons; Back leaves them', () => {
+    vod(EPS, 0, D);
+    shim.tick(600000);
+    press(KEY.DOWN);
     press(KEY.ENTER); up(KEY.ENTER);
     expect(visible('.pl-tracks')).toBe(true);
     press(KEY.BACK);
     press(KEY.DOWN); press(KEY.UP);
     expect(view()._state().scrubbing).toBe(true);
-    press(KEY.DOWN); // down off the bar: settings again
+    press(KEY.DOWN);
     expect(view()._state().scrubbing).toBe(false);
-    expect($('.pl-set-btn').classList.contains('on')).toBe(true);
+    expect(on()).toBe('Audio & Subtitles');
     press(KEY.BACK);
-    expect($('.pl-set-btn').classList.contains('on')).toBe(false);
+    expect(on()).toBe(null);
     expect(router.current().name).toBe('player-vod');
-    expect($('.pl-vod-title').hidden).toBe(true); // the title is only at the top right, while paused
   });
 
-  it('the title and episode show at the top right only while paused', () => {
+  it('the middle ones keep you there: back 5, pause, forward 10', () => {
+    vod(EPS, 0, D);
+    shim.tick(600000);
+    press(KEY.DOWN); press(KEY.RIGHT, 3);
+    expect(on()).toBe('Play');
+    press(KEY.ENTER); up(KEY.ENTER);
+    expect(shim.calls.some((c) => c.name === 'pause')).toBe(true);
+    expect(on()).toBe('Play');
+  });
+
+  it('the title and episode show at the top left', () => {
     vod(EPS, 1, D);
     shim.tick(60000);
-    expect(visible('.pl-top-info')).toBe(false);
     press(KEY.ENTER); // pause
     expect(visible('.pl-top-info')).toBe(true);
     expect(txt('.pl-top-title')).toBe('Dark');
     expect(txt('.pl-top-sub')).toBe('E2 “Chapter 2”');
   });
 
-  it('a film: no Next or Episodes; ▼ leaves the row', () => {
+  it('a film: no Next or Episodes', () => {
     vod([MOVIE], 0, D);
     shim.tick(60000);
-    expect(btns().length).toBe(2); // Back, Play From Beginning
-    press(KEY.UP);
-    expect(document.querySelector('.pl-top-btn.on')).not.toBe(null);
     press(KEY.DOWN);
-    expect(document.querySelector('.pl-top-btn.on')).toBe(null);
+    expect(names()).toEqual(['Audio & Subtitles', 'Play From Beginning', '−5', '', '+10']);
   });
 
   it('Episodes: every season, focus on the one playing; OK plays another', async () => {
@@ -1008,9 +1010,9 @@ describe('Netflix-style top row', () => {
     vod([ep], 0, D);
     await flush(); await flush();
     shim.tick(60000);
-    press(KEY.UP);
-    press(KEY.RIGHT, 2); // Start → Next → Episodes
-    expect(txt('.pl-top-label')).toBe('EPISODES');
+    press(KEY.DOWN);
+    press(KEY.RIGHT, 5);
+    expect(on()).toBe('Episodes');
     press(KEY.ENTER);
     await flush(); await flush();
     expect(visible('.pl-episodes')).toBe(true);

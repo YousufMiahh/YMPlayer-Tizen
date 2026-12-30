@@ -1,15 +1,14 @@
-// Port of Ambient.java + ImageLoader.average(): the window background is a 4-stop vertical gradient
-// [tone, mix(tone,BG,.45), mix(tone,BG,.85), BG] that starts at the section's resting colour and
-// cross-fades (700 ms) to the main colour of whatever artwork has focus.
+// Port of Ambient.java, Glow.java and ImageLoader.average(): the background is two soft pools of light,
+// the screen's colour at the top left and a neighbouring one at the bottom right, over near-black (or
+// near-white). It starts at the section's resting colour and cross-fades (700 ms) to the main colour of whatever artwork has focus.
 //
-// Two stacked layers are cross-faded with opacity. Because every stop is linear in the top colour,
-// fading layer B (target) over layer A (current) paints exactly the ARGB-interpolated gradient
-// Android draws, but runs on the compositor instead of repainting 1920x1080 every frame.
+// Two stacked layers are cross-faded with opacity. It
+// runs on the compositor instead of repainting 1920x1080 every frame.
 import { colors, isDark, accelDecel } from './theme.js';
 
 /** Resting colours per section (Ambient.java:21-22). Keys are the Tizen route names. */
 export const SECTION_COLORS = {
-  home: 0x2A2F7A, live: 0x0F5C66, movies: 0x6A1F4A, series: 0x1F4E8C, search: 0x4A2A80, settings: 0x3A3F52,
+  home: 0x2A2F7A, live: 0x0F5C66, movies: 0x6A1F4A, series: 0x1F4E8C, search: 0x4A2A80, settings: 0x30358A,
 };
 export const FALLBACK = 0x3A3F52; // ImageLoader.average() when nothing usable is found
 export const FADE_MS = 700;
@@ -56,7 +55,7 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 export function tone(c, dark = isDark()) {
   let [h, s] = toHsv(c);
   if (s < 0.12) { h = 228; s = 0.30; }
-  if (dark) return fromHsv(h, clamp(Math.max(s * 1.25, 0.35), 0.35, 0.85), 0.46);
+  if (dark) return fromHsv(h, clamp(Math.max(s * 1.25, 0.35), 0.35, 0.85), h > 35 && h < 95 ? 0.42 : 0.56); // yellows look far brighter than blues
   return fromHsv(h, clamp(s * 0.55, 0.10, 0.32), 0.97);
 }
 
@@ -66,14 +65,22 @@ export function mix(a, b, t) {
   return pack(...A.map((v, i) => Math.trunc(v + (B[i] - v) * t)));
 }
 
-/** Ambient.colors(): the four gradient stops. */
-export function stops(top, bg = colors().BG) {
-  return [top, mix(top, bg, 0.45), mix(top, bg, 0.85), bg];
+/** Glow.partner(): the second pool's colour, further round the wheel and quieter. */
+export function partner(c, dark = isDark()) {
+  const [h, s, v] = toHsv(c);
+  const hue = (h + (h < 80 ? 302 : 58)) % 360; // warm colours go towards rose, not green
+  return dark ? fromHsv(hue, s, v * 0.86) : fromHsv(hue, s * 0.8, v);
+}
+
+/** A pool of light with no visible edge (a smooth step from its middle to nothing). */
+function pool(c, x, y, rx, ry) {
+  const [r, g, b] = rgb(c);
+  const at = [[1, 0], [0.9, 20], [0.65, 40], [0.35, 60], [0.1, 80], [0, 100]].map(([a, p]) => `rgba(${r},${g},${b},${a}) ${p}%`);
+  return `radial-gradient(${rx}% ${ry}% at ${x}% ${y}%, ${at.join(', ')})`;
 }
 
 export function gradient(top) {
-  const s = stops(top).map(hex);
-  return `linear-gradient(to bottom, ${s[0]} 0%, ${s[1]} 33.333%, ${s[2]} 66.667%, ${s[3]} 100%)`;
+  return `${pool(top, 14, 6, 80, 100)}, ${pool(partner(top), 90, 74, 62, 80)}, ${hex(colors().BG)}`;
 }
 
 /**
@@ -240,9 +247,9 @@ export function setSection(section) {
 /**
  * Fade towards the main colour of this artwork (Ambient.tint). Unreadable art leaves it as is.
  * Debounced: holding a direction key passes many cards, and only the one focus rests on has its
- * image fetched, decoded and faded to. Resolves once this request is applied or superseded.
+ * image fetched, decoded and faded to (Home waits a little longer, until its row has settled). Resolves once this request is applied or superseded.
  */
-export function tint(url) {
+export function tint(url, delay = TINT_DELAY_MS) {
   if (!url || url === lastUrl) return Promise.resolve();
   lastUrl = url;
   cancelTint();
@@ -255,7 +262,7 @@ export function tint(url) {
         if (c !== null && lastUrl === url) animateTo(tone(c)); // else failed (Android: no change) or superseded
       }
       resolve();
-    }, TINT_DELAY_MS);
+    }, delay);
   });
 }
 

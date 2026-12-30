@@ -24,6 +24,7 @@ import {
 } from '../detail.js';
 import { renderButtons, askAudioSubtitles, pagePreview, titleLogo } from '../ui/hero.js';
 import { showItemMenu } from '../item-menu.js';
+import * as newEps from '../new-episodes.js';
 import { LONG_PRESS_MS } from '../ui/theme.js';
 import { pillButton, card } from '../ui/widgets.js';
 import { bringIntoView } from '../ui/scroll.js';
@@ -135,7 +136,7 @@ export function seriesDetailView() {
     const list = eps();
     updatePillLabels();
     shelfEl.replaceChildren(...list.map((ep, i) => {
-      const c = card({ shape: 'landscape', item: { ...ep, parentName: ep.parentName || series.name }, ...episodeCard(ep, series) });
+      const c = card({ shape: 'landscape', item: { ...ep, parentName: ep.parentName || series.name }, fresh: newEps.is(ep), ...episodeCard(ep, series) });
       c.dataset.ep = String(i);
       return c;
     }));
@@ -326,7 +327,7 @@ export function seriesDetailView() {
       // ▼ off the bottom of the buttons: the seasons come up, on the first one
       if (e.keyCode === KEY_DOWN && loaded && !rowsShown() && a && buttonsEl.contains(a)) {
         const row = buttonsEl.querySelector('.hero-row');
-        const last = row ? row.contains(a) : a === [...buttonsEl.querySelectorAll('.hero-btn')].at(-1);
+        const last = row ? row.contains(a) : a.classList.contains('hero-btn');
         if (last) { e.preventDefault(); showRows(true); return true; }
       }
       if (e.keyCode === KEY_UP && a && shelfEl.contains(a) && loaded) { // card.setNextFocusUpId(pill)

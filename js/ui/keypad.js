@@ -7,7 +7,9 @@ export const COLS = 6;
 export const CLEAR_HOLD_MS = 600;
 const ENTER = 13; const MENU = 10133;
 
-export function createKeypad(input) {
+/** @param o.cols keys to a row; 7 (Search) also puts Space, Delete and Clear along the bottom */
+export function createKeypad(input, { cols = COLS } = {}) {
+  const wide = cols > COLS;
   input.readOnly = true;
   input.tabIndex = -1;
   input.setAttribute('inputmode', 'none');
@@ -24,16 +26,20 @@ export function createKeypad(input) {
   const top = document.createElement('div');
   top.className = 'kp-row kp-top';
   top.append(btn('Space', ' ', 'kp-wide'), btn('Delete', 'del', 'kp-wide'));
-  el.appendChild(top);
-  for (let i = 0; i < KEYS.length; i += COLS) {
+  if (!wide) el.appendChild(top);
+  for (let i = 0; i < KEYS.length; i += cols) {
     const r = document.createElement('div');
     r.className = 'kp-row';
-    r.append(...KEYS.slice(i, i + COLS).map((c) => btn(c, c)));
+    const row = KEYS.slice(i, i + cols);
+    r.append(...row.map((c) => btn(c, c)));
+    for (let n = row.length; n < cols; n++) { const g = document.createElement('span'); g.className = 'kp-gap'; r.appendChild(g); } // the last row's keys stay the same size
     el.appendChild(r);
   }
+  if (wide) { top.appendChild(btn('Clear', 'clear', 'kp-wide')); el.appendChild(top); }
 
   const changed = () => input.dispatchEvent(new Event('input', { bubbles: true }));
   function press(k) {
+    if (k === 'clear') { clear(); return; }
     if (k === 'del') { if (input.value) { input.value = input.value.slice(0, -1); changed(); } return; }
     if (k === ' ' && (!input.value || input.value.endsWith(' '))) return;
     input.value += k;
@@ -61,9 +67,9 @@ export function createKeypad(input) {
   };
   document.addEventListener('keyup', onUp);
 
-  const rows = () => [...el.querySelectorAll('.kp-row')].map((r) => [...r.children]);
-  /** A key's column in the six-wide grid (Space covers 0–2, Delete 3–5). */
-  const colOf = (r, i) => (r === 0 ? i * 3 + 1 : i);
+  const rows = () => [...el.querySelectorAll('.kp-row')].map((r) => [...r.querySelectorAll('button')]);
+  /** Where a key's middle is along the keyboard, 0–1 (Space, Delete and Clear are wider). */
+  const midOf = (row, i) => (row[0].parentNode === top ? (i + 0.5) / row.length : (i + 0.5) / cols);
 
   return {
     el,
@@ -80,12 +86,12 @@ export function createKeypad(input) {
       let target = null;
       if (dir === 'left' && i > 0) target = rs[r][i - 1];
       else if (dir === 'right' && i < rs[r].length - 1) target = rs[r][i + 1];
-      else if (dir === 'up' && r > 0) {
-        const c = colOf(r, i);
-        target = r - 1 === 0 ? rs[0][c < 3 ? 0 : 1] : rs[r - 1][c];
-      } else if (dir === 'down' && r < rs.length - 1) {
-        const c = colOf(r, i);
-        target = rs[r + 1][r === 0 ? (i === 0 ? 0 : 3) : c] || null;
+      else if (dir === 'up' || dir === 'down') {
+        const step = dir === 'up' ? -1 : 1; const x = midOf(rs[r], i);
+        for (let to = r + step; rs[to] && !target; to += step) { // the key above / below; past a short row's end, the row after it
+          const at = Math.min(Math.floor(x * (rs[to][0].parentNode === top ? rs[to].length : cols) + 1e-6), cols);
+          target = rs[to][at] || null;
+        }
       }
       if (!target) return false;
       target.focus({ preventScroll: true });

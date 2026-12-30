@@ -4,7 +4,7 @@
 //     Channels, Movies, Series.
 //   - All: each section is a horizontal shelf of up to 40 cards, headed "Movies  ·  40+".
 //     One chip, or All with hits in only one section: a full-width grid of up to 120.
-//   - 2 characters minimum, 300 ms after the last key; ranking is Match.rank (js/match.js) over
+//   - 2 characters minimum, 120 ms after the last key; ranking is Match.rank (js/match.js) over
 //     Filters.searchItems (hidden countries / languages left out). Lists come from js/repo.js;
 //     each section fills as soon as its list is ready and stale results are dropped.
 //   - OK on a card opens it through Open.item (js/open.js) with the hits as the zap list;
@@ -23,6 +23,8 @@ import { LIVE, MOVIE, SERIES } from '../item.js';
 import { mountSection, tabFocused } from '../ui/topbar.js';
 import { card as cardEl, pillInput, shelfTitle } from '../ui/widgets.js';
 import { bringIntoView } from '../ui/scroll.js';
+import * as pictures from '../pictures.js';
+import * as newEps from '../new-episodes.js';
 import { u, LONG_PRESS_MS } from '../ui/theme.js';
 import { createKeypad } from '../ui/keypad.js';
 
@@ -32,13 +34,15 @@ export const CHIPS = ['All', 'Live TV', 'Movies', 'Series'];
 export const HINT = 'Search';
 export const MAX = 40;
 export const GRID_MAX = 120;
-export const DEBOUNCE_MS = 300;
+export const DEBOUNCE_MS = 120;
+/** What fits on the screen goes in at once; the rest a few at a time once you've stopped typing. */
+export const FIRST_CARDS = 6; export const MORE_AFTER_MS = 350; export const MORE_EVERY_MS = 30; const MORE_CARDS = 4;
 export const IDLE = 'Type to search everything';
 export const LOADING = 'Getting your library ready…';
 export const SEARCHING = 'Searching…';
 export const noResults = (q) => `No results for "${q}"`;
 /** The keyboard and box on the left of the screen. */
-export const LEFT_W = 360;
+export const LEFT_W = 470;
 export const COACH_STEPS = [
   ['Search everything', "Type a channel, film or series with the keyboard. Spaces, dashes and accents don't matter, and the best matches come first. Hold OK on Delete to clear."],
   ['Narrow it down', 'Choose Live TV, Movies or Series to see only those, laid out across the whole screen.'],
@@ -61,29 +65,35 @@ export function gridColumns(shape, width = 1920) {
 /** The query as SearchActivity reads it: trimmed and lower-cased. */
 export const queryOf = (text) => String(text || '').trim().toLowerCase();
 
-/** SearchActivity.updateStatus. */
-export function statusText(q, ready, found) {
+/** SearchActivity.updateStatus. @param looking a section hasn't finished; @param cards the last results are still up */
+export function statusText(q, ready, found, looking = false, cards = false) {
   const all = ready.every(Boolean);
   if (q.length < 2) return all ? IDLE : LOADING;
   const total = found.reduce((a, b) => a + b, 0);
   if (!all) return total === 0 ? SEARCHING : '';
-  return total === 0 ? noResults(q) : '';
+  if (total > 0 || (looking && cards)) return '';
+  return looking ? SEARCHING : noResults(q);
 }
 
 /**
  * The matcher: Match.rank over Filters.searchItems, best first, at most `max`, worked through in
  * slices so a big library never blocks the remote. null = not loaded (or `cancelled` said stop).
  */
-export async function rankSection(type, q, max, all = repo.cached(type, null), cancelled = null) {
+export async function rankSection(type, q, max, all = repo.cached(type, null), cancelled = null, last = null) {
   if (!all) return null;
-  return match.rankAsync(await filters.searchItems(type, all), q, max, { cancelled });
+  const from = await filters.searchItems(type, all);
+  // The next letter only needs to look through what the last one found
+  const l = last && last[type]; const keep = [];
+  const r = await match.rankAsync(l && l.from === from && match.narrows(l.q, q) ? l.keep : from, q, max, { cancelled, keep });
+  if (r && last) last[type] = { from, q, keep };
+  return r;
 }
 
 export function searchView() {
   let root; let st; let screen; let bar; let box; let chipRow; let statusEl; let slots; let keys;
   let filter = 0; let token = 0; let timer = null; let cancelTour = () => {};
   let ready = [false, false, false]; let found = [0, 0, 0]; let hits = [[], [], []];
-  let doneMask = 0; let hitMask = 0;
+  let doneMask = 0; let hitMask = 0; const last = {}; let right; let fresh = new Set();
   let holdTimer = null; let held = false; let holdCard = null; let holdAt = 0;
   const listeners = [];
   const listen = (el, ev, fn) => { el.addEventListener(ev, fn); listeners.push([el, ev, fn]); };
@@ -100,7 +110,8 @@ export function searchView() {
   }
 
   function updateStatus() {
-    statusEl.textContent = statusText(query(), ready, found);
+    const looking = [0, 1, 2].some((i) => shows(i) && !(doneMask & (1 << i)));
+    statusEl.textContent = statusText(query(), ready, found, looking, slots.some((x) => x.children.length));
   }
 
   /** SearchActivity.setFilter: one type shows its results as a full-width grid. */
@@ -118,37 +129,61 @@ export function searchView() {
     const q = query(); const work = [];
     for (let i = 0; i < 3; i++) {
       found[i] = 0;
-      if (q.length < 2 || !shows(i)) { slots[i].replaceChildren(); hits[i] = []; } else if (ready[i]) work.push(searchSlot(i, q, token));
+      if (q.length < 2 || !shows(i)) { clear(i); hits[i] = []; } else if (ready[i]) work.push(searchSlot(i, q, token));
     }
     updateStatus();
     return Promise.all(work);
   }
 
-  function renderSection(slot, list, asGrid, max) {
+  /** These cards are gone: their pictures stop loading, so the new ones needn't wait behind them. */
+  function clear(slot) {
+    for (const img of slots[slot].querySelectorAll('img')) pictures.clear(img);
+    slots[slot].replaceChildren();
+  }
+
+  function renderSection(slot, list, asGrid, max, t) {
     const shape = SHAPES[slot];
     const sec = document.createElement('section');
     sec.className = asGrid ? 's-grid' : 's-shelf';
     sec.dataset.slot = String(slot);
     sec.appendChild(shelfTitle(heading(slot, list.length, max)));
-    const cards = list.map((it, i) => {
-      const c = cardEl({ shape, image: it.icon || null, item: it, title: it.name || '' });
-      c.dataset.slot = String(slot); c.dataset.idx = String(i);
+    const cards = (from, to) => list.slice(from, to).map((it, n) => {
+      const c = cardEl({ shape, image: it.icon || null, item: it, title: it.name || '', fresh: newEps.has(it, fresh) });
+      c.dataset.slot = String(slot); c.dataset.idx = String(from + n);
       return c;
     });
+    let add; let first;
     if (asGrid) {
       const cols = gridColumns(shape, ((screen && screen.clientWidth) || 1920) - u(LEFT_W));
-      for (let i = 0; i < cards.length; i += cols) {
-        const row = document.createElement('div');
-        row.className = 'grid-row';
-        row.append(...cards.slice(i, i + cols));
-        sec.appendChild(row);
-      }
+      first = cols * (slot === 0 ? 4 : 3);
+      add = (from, to) => {
+        for (let i = from; i < Math.min(to, list.length); i += cols) {
+          const row = document.createElement('div');
+          row.className = 'grid-row';
+          row.append(...cards(i, Math.min(i + cols, to)));
+          sec.appendChild(row);
+        }
+        return cols;
+      };
     } else {
       const strip = document.createElement('div');
       strip.className = 'strip';
-      strip.append(...cards);
       sec.appendChild(strip);
+      first = FIRST_CARDS;
+      add = (from, to) => { strip.append(...cards(from, to)); return MORE_CARDS; };
     }
+    const step = add(0, first);
+    const more = (from, wait) => {
+      if (from >= list.length) return;
+      setTimeout(() => {
+        if (t !== token || !alive() || sec.parentNode !== slots[slot]) return;
+        const n = sec.querySelectorAll('.card').length; // moving about may have brought them all in already
+        add(n, n + step);
+        more(n + step, MORE_EVERY_MS);
+      }, wait);
+    };
+    sec._all = () => { while (sec.querySelectorAll('.card').length < list.length) { const n = sec.querySelectorAll('.card').length; add(n, n + step); } };
+    more(first, MORE_AFTER_MS);
     return sec;
   }
 
@@ -160,16 +195,17 @@ export function searchView() {
     if (q.length < 2 || !shows(slot)) return;
     const asGrid = filter !== 0 || forceGrid;
     const max = asGrid ? GRID_MAX : MAX;
-    const list = await rankSection(TYPES[slot], q, max, undefined, () => t !== token || !alive());
+    const list = await rankSection(TYPES[slot], q, max, undefined, () => t !== token || !alive(), last);
     if (!list || t !== token || !alive()) return;
+    doneMask |= 1 << slot;
     const focusInside = slots[slot].contains(active());
     hits[slot] = list;
     found[slot] = list.length;
-    slots[slot].replaceChildren(...(list.length ? [renderSection(slot, list, asGrid, max)] : []));
+    clear(slot);
+    if (list.length) slots[slot].append(renderSection(slot, list, asGrid, max, t));
     if (focusInside) keys.focusFirst();
     updateStatus();
     if (filter === 0 && !forceGrid) {
-      doneMask |= 1 << slot;
       if (list.length) hitMask |= 1 << slot;
       let allDone = true;
       for (let k = 0; k < 3; k++) if (ready[k] && !(doneMask & (1 << k))) allDone = false;
@@ -183,12 +219,14 @@ export function searchView() {
   function loadLibrary() {
     for (let i = 0; i < 3; i++) ready[i] = repo.cached(TYPES[i], null) !== null;
     updateStatus();
+    const warm = (i) => match.warm(repo.cached(TYPES[i], null), () => !alive()); // while you're finding the first letters
     for (let i = 0; i < 3; i++) {
-      if (ready[i]) continue;
+      if (ready[i]) { warm(i); continue; }
       repo.streams(TYPES[i], null).catch(() => null).then(() => {
         if (!alive()) return;
         ready[i] = true;
         updateStatus();
+        warm(i);
         return searchSlot(i, query(), token); // fill this section as soon as it arrives
       });
     }
@@ -208,7 +246,7 @@ export function searchView() {
     if (!screen || !el) return;
     const strip = el.classList.contains('card') && el.parentElement.classList.contains('strip') ? el.parentElement : null;
     if (strip) bringIntoView(el, strip, false, true);
-    bringIntoView(el, screen, true, true);
+    if (right.contains(el)) bringIntoView(el, right, true, true);
   }
 
   const itemOf = (c) => hits[Number(c.dataset.slot)][Number(c.dataset.idx)];
@@ -227,7 +265,7 @@ export function searchView() {
   function remember() {
     if (!st) return;
     const f = active();
-    st.query = box.value; st.filter = filter; st.scrollTop = screen.scrollTop;
+    st.query = box.value; st.filter = filter; st.scrollTop = right.scrollTop;
     st.focus = null;
     if (f && f.dataset && f.dataset.slot !== undefined && f.classList.contains('card')) {
       st.focus = { slot: Number(f.dataset.slot), idx: Number(f.dataset.idx), left: f.parentElement.scrollLeft };
@@ -236,7 +274,8 @@ export function searchView() {
 
   function restore() {
     const f = st.focus;
-    screen.scrollTop = st.scrollTop || 0;
+    if (f && f.slot !== undefined) slots[f.slot].firstElementChild?._all?.(); // back where you were, however far along
+    right.scrollTop = st.scrollTop || 0;
     if (f && f.chip !== undefined) { chipRow.children[f.chip]?.focus({ preventScroll: true }); return; }
     if (f && f.slot !== undefined) {
       const c = slots[f.slot].querySelector(`.card[data-idx="${f.idx}"]`) || firstCard();
@@ -252,6 +291,7 @@ export function searchView() {
   return {
     mount(rootEl, params) {
       root = rootEl;
+      fresh = newEps.seriesWithNew();
       st = params && typeof params === 'object' ? params : {};
       const sec = mountSection(root, 'search', {
         onReselect: () => keys.focusFirst(), // OK on the Search tab: onto the keyboard
@@ -275,11 +315,11 @@ export function searchView() {
       statusEl = document.createElement('p');
       statusEl.className = 's-status';
       slots = [0, 1, 2].map((i) => { const s = document.createElement('div'); s.className = 's-slot'; s.dataset.slot = String(i); return s; });
-      keys = createKeypad(box);
+      keys = createKeypad(box, { cols: 7 });
       const left = document.createElement('div');
       left.className = 's-left';
       left.append(box, keys.el);
-      const right = document.createElement('div');
+      right = document.createElement('div');
       right.className = 's-right';
       right.append(chipRow, statusEl, ...slots);
       page.append(left, right);

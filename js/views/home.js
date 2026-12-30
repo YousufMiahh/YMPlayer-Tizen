@@ -10,6 +10,7 @@ import * as recs from '../recs.js';
 import * as whatsNew from '../whats-new.js';
 import * as updater from '../updater.js';
 import * as sync from '../sync.js';
+import * as newEps from '../new-episodes.js';
 import { showItemMenu } from '../item-menu.js';
 import { showDialog } from '../ui/dialog.js';
 import { createHomePeek } from '../home-peek.js';
@@ -20,13 +21,14 @@ import {
   LANDSCAPE, POSTER, CW_HINT, FIRST_RUN, WELCOME,
 } from '../home-rows.js';
 import { mountSection, tabFocused } from '../ui/topbar.js';
-import { shelfTitle, initials, watchedBadge } from '../ui/widgets.js';
+import { shelfTitle, initials, watchedBadge, newBadge } from '../ui/widgets.js';
 import { LONG_PRESS_MS } from '../ui/theme.js';
 import { isOpen as dialogOpen } from '../ui/dialog.js';
 import { toast } from '../ui/toast.js';
 import * as coach from '../ui/coach.js';
 import { createMover, slideFrom, offsetNow } from '../ui/mover.js';
 import * as pictures from '../pictures.js';
+import * as backdrop from '../ui/backdrop.js';
 import { u } from '../ui/theme.js';
 
 export { deltaToShow } from '../ui/scroll.js';
@@ -40,6 +42,9 @@ export const TOP10_EVERY = 60 * 60000; // HomeActivity.TOP10_EVERY
 export const COACH_DELAY_MS = 1500;
 export const WHATS_NEW_DELAY_MS = 3000;
 export const UPDATE_DELAY_MS = 6000;
+/** The background takes a card's colour once you've stopped on it and the row has settled. */
+export const TINT_AFTER_MS = 650;
+export const NEW_EPISODES_DELAY_MS = 6000; // once Home has settled
 
 // ------------------------------------------------------------ state kept between visits
 // Android keeps HomeActivity alive under the screens it opens, with its loaded rows and focus.
@@ -116,7 +121,7 @@ async function loadRecs() {
 // ------------------------------------------------------------ cards
 
 /** Cards.card + Cards.shelf's per-item extras (progress, "… left", series art for episodes). */
-export function renderCard(row, it, i, watched = null) {
+export function renderCard(row, it, i, watched = null, fresh = newEps.seriesWithNew()) {
   const shape = row.shape;
   let image = it.icon || null; let sub = null; let progress = 0;
   if (shape === LANDSCAPE) ({ image, sub, progress } = cwCard(it));
@@ -146,6 +151,7 @@ export function renderCard(row, it, i, watched = null) {
     art.appendChild(bar);
   }
   if (watched ? watched.has(key(it)) : store.isWatched(it)) art.appendChild(watchedBadge());
+  if (newEps.has(it, fresh)) art.appendChild(newBadge());
   const title = document.createElement('span');
   title.className = 'title'; title.textContent = it.name || '';
   b.append(art, title);
@@ -172,15 +178,15 @@ const FILL_AT_ONCE = 4; const FILL_EVERY = 60;
 const QUICK_MS = 200;
 
 /** What a row shows, so an unchanged row is kept as it is (its pictures, place and preview too). */
-function rowSig(row, watched) {
+function rowSig(row, watched, fresh) {
   return JSON.stringify([row.key, row.title, row.shape, row.sourceKey || 0, row.items.map((it) => {
     const c = row.shape === LANDSCAPE ? cwCard(it) : null;
-    return [key(it), it.name, it.icon || '', watched.has(key(it)) ? 1 : 0, c ? [c.image, c.sub, Math.round(c.progress * 100)] : 0];
+    return [key(it), it.name, it.icon || '', watched.has(key(it)) ? 1 : 0, newEps.has(it, fresh) ? 1 : 0, c ? [c.image, c.sub, Math.round(c.progress * 100)] : 0];
   })]);
 }
 
 /** Cards.shelf: title (+ hint on Continue Watching), then a horizontal strip of cards. */
-function renderShelf(row, watched = store.watchedKeys()) { // read once per shelf, not once per card
+function renderShelf(row, watched = store.watchedKeys(), fresh = newEps.seriesWithNew()) { // read once per shelf, not once per card
   const sec = document.createElement('section');
   sec.className = 'home-row';
   sec.dataset.row = row.key; sec.dataset.title = row.title;
@@ -189,7 +195,7 @@ function renderShelf(row, watched = store.watchedKeys()) { // read once per shel
   const view = document.createElement('div');
   view.className = 'strip-view';
   view.appendChild(strip);
-  row.items.forEach((it, i) => strip.appendChild(renderCard(row, it, i, watched)));
+  row.items.forEach((it, i) => strip.appendChild(renderCard(row, it, i, watched, fresh)));
   // what the card you're on is (filled in by the Home preview), like Netflix
   const info = document.createElement('div');
   info.className = 'row-info'; info.hidden = true;
@@ -232,13 +238,16 @@ export function homeView() {
     return y;
   }
 
-  /** The whole row (title, cards, the details under them), and the card with the page's margin beside it. */
+  /**
+   * Like Netflix: the row you're on is always in the same place, at the top (the first one keeps the
+   * bar above it), and the card you're on is always in its first place, with a sliver of the one before.
+   */
   function showCard(card, smooth) {
     const sec = card.closest('.home-row');
     if (!sec || !page) return;
     const top = topOf(sec);
-    page.show(top, top + sec.offsetHeight + u(16), 0, smooth);
-    sec._strip.show(card.offsetLeft, card.offsetLeft + card.offsetWidth, u(64), smooth);
+    page.to(top < u(200) ? 0 : Math.max(0, Math.min(top - u(12), page.content - page.view)), smooth);
+    sec._strip.to(card.offsetLeft - u(64), smooth);
     fillAround(sec, Number(card.dataset.tile) || 0);
   }
 
@@ -289,8 +298,7 @@ export function homeView() {
 
   /**
    * The card an arrow leads to: along the row (never out of its end into another row), or the one
-   * nearest in the next row. Worked out from where things will be, not from where they are in the
-   * middle of a glide, and without measuring every card on Home.
+   * in the first place of the next row (each row stays where you left it).
    * @returns the card, null (nowhere to go) or undefined (leave it to nav.js)
    */
   function neighbour(card, code) {
@@ -300,22 +308,17 @@ export function homeView() {
     const i = all.indexOf(sec) + (code === KEY_DOWN ? 1 : -1);
     if (i < 0) return undefined;
     if (!all[i]) return null;
-    const mid = (c, m) => c.offsetLeft + c.offsetWidth / 2 - m.pos;
-    const x = mid(card, sec._strip); const m = all[i]._strip;
-    let best = null; let least = Infinity;
-    for (const c of m.track.children) {
-      const d = Math.abs(mid(c, m) - x);
-      if (d >= least) break; // they only get further away from here
-      best = c; least = d;
-    }
-    return best;
+    return placeOf(all[i]);
   }
+  /** The card in a row's first place: where you were in it. */
+  const placeOf = (sec) => { const l = sec._strip.track.children; return l[Math.min(sec._at || 0, l.length - 1)] || null; };
 
   let landedAt = 0;
   /** A card takes the focus. */
   function land(card) {
     const sec = card.closest('.home-row');
     const smooth = !instant;
+    backdrop.tint(card.dataset.art, TINT_AFTER_MS);
     // a key held down: the card widens once you stop, so the row just runs past
     const now = Date.now(); const quick = smooth && now - landedAt < QUICK_MS;
     landedAt = now;
@@ -343,13 +346,13 @@ export function homeView() {
    * reloads or loses its place; only new or changed ones are made.
    */
   function fillRows(box, rows) {
-    const watched = store.watchedKeys();
+    const watched = store.watchedKeys(); const fresh = newEps.seriesWithNew();
     const f = active(); const anchor = f && f.closest && f.closest('.home-row');
     const before = anchor && page ? topOf(anchor) : null;
     const want = rows.map((row) => {
-      const s = rowSig(row, watched);
+      const s = rowSig(row, watched, fresh);
       let sec = memo.built.get(s);
-      if (!sec) { sec = renderShelf(row, watched); sec._sig = s; memo.built.set(s, sec); }
+      if (!sec) { sec = renderShelf(row, watched, fresh); sec._sig = s; memo.built.set(s, sec); }
       sec._row = row;
       return sec;
     });
@@ -381,8 +384,8 @@ export function homeView() {
     if (!root) return;
     const f = active();
     if (remoteEl.contains(f)) {
-      const mine = f.closest('.home-row')._sig; const watched = store.watchedKeys();
-      if (!remoteRows(memo).some((r) => rowSig(r, watched) === mine)) { remoteWaiting = true; return; }
+      const mine = f.closest('.home-row')._sig; const watched = store.watchedKeys(); const fresh = newEps.seriesWithNew();
+      if (!remoteRows(memo).some((r) => rowSig(r, watched, fresh) === mine)) { remoteWaiting = true; return; }
     }
     buildRemote();
     if (noFocus()) focusFirstCard();
@@ -544,7 +547,7 @@ export function homeView() {
       else memoNow();
       root = rootEl;
       mounted = { remoteChanged };
-      const sec = mountSection(root, 'home', { tint: false });
+      const sec = mountSection(root, 'home', { tint: false, onDown: () => { const s = shelves()[0]; if (s) focusCard(placeOf(s), true); } });
       bar = sec.bar; screen = sec.el;
       screen.dataset.ownScroll = '';
       const body = document.createElement('div');
@@ -616,6 +619,14 @@ export function homeView() {
       // another device changed something: show it (Continue Watching, favourites…)
       offSync = sync.onChange(() => { if (root) refreshKeepingPlace(active()); });
       sync.soon(800);
+      timers.push(setTimeout(() => {
+        newEps.check().then((changed) => {
+          if (!changed || !root) return;
+          const f = active(); const inRemote = remoteEl.contains(f);
+          buildLocal();
+          if (inRemote) remoteChanged(); else { refreshKeepingPlace(active()); buildRemote(); }
+        });
+      }, NEW_EPISODES_DELAY_MS));
     },
     onKey(e) {
       const f = active();

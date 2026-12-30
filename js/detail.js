@@ -153,6 +153,7 @@ export function parseSeasons(r, series) {
       };
       if (tmdb) ep.tmdb = tmdb;
       if (series.icon) ep.parentIcon = series.icon;
+      if (Number(e.added) > 0) ep.added = Number(e.added);
       const ei = e.info && typeof e.info === 'object' && !Array.isArray(e.info) ? e.info : null;
       if (ei) {
         let d = str(ei, 'duration', null);

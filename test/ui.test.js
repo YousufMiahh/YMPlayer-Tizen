@@ -178,20 +178,21 @@ describe('backdrop (Ambient)', () => {
   beforeEach(() => { bd._reset(); bd.uninstall(); });
 
   it('tone() follows Ambient.tone for dark and light', () => {
-    // HOME #2A2F7A: S .656 -> .82, V .46
+    // HOME #2A2F7A: S .656 -> .82, V .56
     const [h, s, v] = bd.toHsv(bd.tone(0x2A2F7A, true));
     expect(Math.round(h)).toBe(bd.toHsv(0x2A2F7A)[0] | 0);
     expect(s).toBeCloseTo(0.82, 1);
-    expect(v).toBeCloseTo(0.46, 1);
+    expect(v).toBeCloseTo(0.56, 1);
     // greys become slate blue (hue 228)
     expect(Math.round(bd.toHsv(bd.tone(0x808080, true))[0])).toBeCloseTo(228, -1);
     expect(bd.toHsv(bd.tone(0x2A2F7A, false))[2]).toBeCloseTo(0.97, 1);
   });
 
-  it('stops are [tone, mix .45, mix .85, BG]', () => {
-    const s = bd.stops(0xFF0000, 0x000000);
-    expect(s).toEqual([0xFF0000, 0x8C0000, 0x260000, 0x000000]);
-    expect(bd.gradient(0x112233)).toMatch(/^linear-gradient\(to bottom, #112233 0%,/);
+  it('the glow: a pool of the colour, a partner further round the wheel, on the page colour', () => {
+    const g = bd.gradient(0x112233);
+    expect(g.match(/radial-gradient/g)).toHaveLength(2);
+    expect(g).toContain('rgba(17,34,51,1) 0%');
+    expect(bd.toHsv(bd.partner(0x2A2F8E, true))[0]).toBeGreaterThan(bd.toHsv(0x2A2F8E)[0] + 40);
   });
 
   it('dominant() weights vivid pixels and skips transparent / grey ones', () => {

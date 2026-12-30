@@ -225,10 +225,17 @@ const typeKeys = async (page, pad, q) => {
   }
 };
 /** From the search box: ▼ to the chips (the nearest one, Movies), along to chip n, OK. */
-const pickChip = async (page, n) => {
-  await press(page, 'ArrowDown');
-  const at = await page.evaluate(() => Number(document.activeElement.dataset.chip));
-  await press(page, n < at ? 'ArrowLeft' : 'ArrowRight', Math.abs(n - at)); await press(page, 'Enter'); await wait(700);
+/** From the keyboard: onto the first result. */
+const toResults = async (page) => {
+  for (let n = 0; n < 9 && await page.evaluate(() => !!document.activeElement.closest('.keypad')); n++) await press(page, 'ArrowRight');
+  if (await page.evaluate(() => document.activeElement.dataset.chip !== undefined)) await press(page, 'ArrowDown');
+  await wait(500);
+};
+const pickChip = async (page, i) => {
+  for (let n = 0; n < 9 && await page.evaluate(() => !!document.activeElement.closest('.keypad')); n++) await press(page, 'ArrowRight');
+  for (let n = 0; n < 8 && await page.evaluate(() => document.activeElement.dataset.chip === undefined); n++) await press(page, 'ArrowUp');
+  for (let n = 0; n < 6; n++) { const at = await page.evaluate(() => Number(document.activeElement.dataset.chip)); if (at === i) break; await press(page, at < i ? 'ArrowRight' : 'ArrowLeft'); }
+  await press(page, 'Enter'); await wait(700);
 };
 /** Home → Settings (OK on the tab), then ▼ until the row with this key has focus. */
 const openSettings = async (page, key, already = false) => {
@@ -236,10 +243,12 @@ const openSettings = async (page, key, already = false) => {
   await press(page, 'ArrowUp'); await press(page, 'ArrowRight', 5, 60); await press(page, 'Enter');
   await page.waitForSelector('.settings-col .srow', { timeout: 8000 });
   await wait(700);
-  if (await page.evaluate(() => !document.activeElement.classList.contains('srow'))) await press(page, 'ArrowDown');
-  for (let i = 0; key && i < 60; i++) {
-    if (await page.evaluate((k) => document.activeElement && document.activeElement.dataset.key === k, key)) break;
-    await press(page, 'ArrowDown', 1, 90);
+  if (await page.evaluate(() => !document.activeElement.classList.contains('set-tab'))) await press(page, 'ArrowDown');
+  if (key) { // along the sections to the one it's in, then into it
+    const has = () => page.evaluate((k) => !!document.querySelector(`.set-pane:not([hidden]) [data-key="${k}"]`), key);
+    for (let i = 0; i < 12 && !(await has()); i++) await press(page, 'ArrowDown', 1, 90);
+    await press(page, 'ArrowRight');
+    for (let i = 0; i < 20 && !(await page.evaluate((k) => document.activeElement.dataset.key === k, key)); i++) await press(page, 'ArrowDown', 1, 90);
   }
   await wait(600);
 };
@@ -702,11 +711,11 @@ const SCREENS = {
   },
   'search-all': { // All: a shelf per section, "Channels  ·  40+" / "Movies  ·  18" / "Series  ·  13"
     seed: true,
-    steps: async (page) => { await openSearch(page, 'gold'); await press(page, 'Enter'); await wait(500); await press(page, 'ArrowRight', 2); await wait(400); },
+    steps: async (page) => { await openSearch(page, 'gold'); await toResults(page); await press(page, 'ArrowRight', 2); await wait(400); },
   },
   'search-all-down': { // ... down to the Series shelf
     seed: true,
-    steps: async (page) => { await openSearch(page, 'gold'); await press(page, 'Enter'); await wait(500); await press(page, 'ArrowDown', 2, 250); await press(page, 'ArrowRight'); await wait(500); },
+    steps: async (page) => { await openSearch(page, 'gold'); await toResults(page); await press(page, 'ArrowDown', 2, 250); await press(page, 'ArrowRight'); await wait(500); },
   },
   'search-one': { // All, hits in one section only: that section as the full grid
     seed: true,
@@ -889,11 +898,28 @@ const SCREENS = {
     seed: true,
     steps: async (page, h) => { await openPlayer(page, h.url, 'movie', { resume: 1234000 }); await wait(2500); await press(page, 'ArrowRight', 3, 150); await wait(250); },
   },
-  'player-scrub': { // ▼ then ▶ x4: the knob, the lighter stretch ahead, the time over the knob
+  'player-buttons': { // ▼: the buttons under the bar, on Play From Beginning
+    seed: true,
+    steps: async (page, h) => { await openPlayer(page, h.url, 'episode', { resume: 600000 }); await wait(4200); await press(page, 'ArrowDown'); await press(page, 'ArrowRight'); await wait(300); },
+  },
+  'home-new': { // New Episode: a favourite with one more than last time, and one that went into Continue Watching
+    seed: true,
+    steps: async (page) => {
+      await page.evaluate(async () => {
+        const s = await import('/js/store.js'); const { followingEpisodes } = await import('/js/detail.js'); const api = await import('/js/api.js'); const n = await import('/js/new-episodes.js');
+        const f = s.favs('series')[1]; const w = s.favs('series')[3]; const at = {};
+        for (const x of [f, w]) { const e = followingEpisodes(await api.seriesInfo(x.id), { parentId: x.id, parentName: x.name, parentIcon: x.icon, season: 1 }); const b = n.rank(e.at(-2)); at[x.id] = { b, t: b, f: 0, m: 1, c: 1, n: [] }; if (x === w) { s.addHistory(e.at(-2)); s.setWatched(e.at(-2), true); } }
+        s.setNewEpisodes(at);
+      });
+      await page.reload(); await page.waitForSelector('.home .card', { timeout: 15000 }); await wait(9500); await press(page, 'ArrowLeft'); await press(page, 'ArrowRight'); await wait(1200);
+    },
+  },
+  'home-new-fav': { seed: true, steps: async (page) => { await SCREENS['home-new'].steps(page); for (let i = 0; i < 12; i++) { if (await page.evaluate(() => document.activeElement.closest('.home-row')?.dataset.row === 'fav_series')) break; await press(page, 'ArrowDown'); } await wait(1200); } },
+  'player-scrub': { // ▲ twice then ▶ x4: the knob, the lighter stretch ahead, the time over the knob
     seed: true,
     steps: async (page, h) => {
       await openPlayer(page, h.url, 'movie', { resume: 1234000 }); await wait(1500);
-      await press(page, 'ArrowDown'); await press(page, 'ArrowRight', 4, 150); await wait(300);
+      await press(page, 'ArrowUp', 2, 250); await press(page, 'ArrowRight', 4, 150); await wait(300);
     },
   },
   'player-nextup': { // the last 30 s of an episode: Watch credits | Next Episode filling up
@@ -1067,7 +1093,7 @@ export async function shoot(names, { log = console.log } = {}) {
       } else {
         await page.evaluate(() => localStorage.clear()); await page.reload();
       }
-      await scr.steps(page, { url: server.url });
+      try { await scr.steps(page, { url: server.url }); } catch (e) { log(`  [${name}] stopped: ${e.message.split("\n")[0]}`); } // still shot, and the rest go on
       const file = path.join(OUT, `${name}.png`);
       await page.screenshot({ path: file });
       files.push(file);

@@ -491,7 +491,7 @@ describe('Browse screen: search', () => {
     press(K.UP);
     expect(document.activeElement.dataset.key).toBe(' ');
     press(K.DOWN);
-    expect(document.activeElement).toBe(keyEl('a'));
+    expect(document.activeElement).toBe(keyEl('b')); // straight down from the middle of Space
     keyEl('1').focus();
     press(K.ENTER);
     await wait(310); await wait(0);

@@ -51,11 +51,11 @@ describe('Settings: the list', () => {
     const [a, b] = addAccounts();
     router.go('settings');
     const out = [];
-    for (const el of root.querySelector('.settings-col').querySelectorAll('.section-heading, .srow, .srow-sample, .settings-credit')) {
-      if (el.classList.contains('section-heading')) out.push(`# ${el.textContent}`);
+    for (const el of root.querySelector('.settings-col').querySelectorAll('.set-name, .srow, .srow-sample, .settings-credit')) {
+      if (el.classList.contains('set-name')) out.push(`# ${el.textContent.toUpperCase()}`);
       else if (el.classList.contains('srow-sample')) out.push(`(sample) ${el.textContent}`);
       else if (el.classList.contains('settings-credit')) out.push(`(credit) ${el.textContent}`);
-      else out.push(`${el.querySelector('.srow-label').textContent} | ${el.querySelector('.srow-value').textContent}${el.classList.contains('info') ? ' | info' : ''}`);
+      else out.push(`${el.querySelector('.srow-label').firstChild.textContent} | ${el.querySelector('.srow-value').textContent}${el.classList.contains('info') ? ' | info' : ''}`);
     }
     expect(out).toEqual([
       '# ACCOUNTS',
@@ -126,13 +126,22 @@ describe('Settings: the list', () => {
     expect(root.querySelector('h1')).toBeNull();
   });
 
-  it('rows are whole pills: actionable ones are buttons, info rows cannot take focus; the first actionable row starts focused', () => {
+  it('rows are whole pills: actionable ones are buttons, info rows cannot take focus; it opens on the first section', () => {
     const [, b] = addAccounts();
     router.go('settings');
     expect(row('subscription').tagName).toBe('DIV');
     expect(row('version').tagName).toBe('DIV');
     expect(row('theme').tagName).toBe('BUTTON');
+    expect(document.activeElement.textContent).toBe('Accounts');
+    expect(document.activeElement.classList.contains('set-tab')).toBe(true);
+    const go = (k) => router.current().view.onKey(new KeyboardEvent('keydown', { keyCode: k, cancelable: true }));
+    go(39); // ▶ into it
     expect(document.activeElement).toBe(row(`account_${b.id}`));
+    expect(router.current().view.onBack()).toBe(true); // Back: to its section
+    expect(document.activeElement.textContent).toBe('Accounts');
+    go(40); go(40);
+    expect(document.activeElement.textContent).toBe('Appearance');
+    expect([...root.querySelectorAll('.set-pane')].filter((p) => !p.hidden).map((p) => p.dataset.name)).toEqual(['Appearance']);
   });
 
   it('Subscription fills in from the provider, or says "Offline — …"', async () => {
@@ -428,15 +437,15 @@ describe('Settings: the end of the list', () => {
     vi.stubGlobal('requestAnimationFrame', undefined); // no glide: the scroll lands at once
     addAccounts();
     router.go('settings', {});
-    const screen = root.querySelector('.section-settings');
+    const screen = root.querySelector('.settings-col');
     Object.defineProperty(screen, 'scrollHeight', { value: 3000, configurable: true });
     Object.defineProperty(screen, 'clientHeight', { value: 1080, configurable: true });
-    screen.scrollTop = 1600;
     const view = router.current().view;
     const down = () => { const e = new KeyboardEvent('keydown', { keyCode: 40, cancelable: true }); return [view.onKey(e), e.defaultPrevented]; };
-    row('clear_history').focus();
-    expect(down()[0]).toBe(false); // not the last row: ordinary focus movement
-    row('whats_new').focus(); // the last row you can land on
+    [...root.querySelectorAll('.set-tab')].at(-1).focus(); // About
+    row('update').focus();
+    down();
+    expect(document.activeElement).toBe(row('whats_new')); // the last row you can land on
     screen.scrollTop = 1600;
     expect(down()).toEqual([true, true]);
     expect(screen.scrollTop).toBe(1920); // 3000 − 1080: the end

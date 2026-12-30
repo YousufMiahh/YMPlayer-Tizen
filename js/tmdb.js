@@ -2,6 +2,8 @@
 // name, and fetches "people who liked this also liked" recommendations. Used for Skip Intro (the
 // intro database is keyed by TMDB id) and for "Because you watched…" on Home.
 // The key is the one the Android app ships with.
+import * as api from './api.js';
+
 const KEY = 'ec34788e4bc515bbf0c395f7f3441b78';
 export const BASE = 'https://api.themoviedb.org/3';
 export const TIMEOUT_MS = 15000;
@@ -10,6 +12,7 @@ export const TV = 'tv';
 
 const YEAR = /[([]((?:19|20)\d{2})[)\]]|\S\s+((?:19|20)\d{2})\s*$/;
 const CACHE_PREFIX = 'tmdb_';
+const WEEK = 7 * 86400000;
 
 let fetcher = (url, init) => globalThis.fetch(url, init);
 /** Tests: swap the network. */
@@ -61,7 +64,9 @@ export function _resetImdb() { IMDB.clear(); }
 export function cleanName(raw) {
   let n = raw == null ? '' : String(raw).trim();
   n = n.replace(/^[^|]{1,8}\|\s*/, '');                                                     // "NF | ", "EN| "
-  n = n.replace(/^(?:[A-Z]{2}|(?:ENG|AMZ|DSNP|ATVP|VOD|MULTI|4K|UHD|FHD|HD|eng|amz|dsnp|atvp|vod|multi|4k|uhd|fhd|hd))\s*[:-]\s+/, ''); // "EN - ", "UK: "
+  const tagged = n;
+  n = n.replace(/^(?:(?:4K|8K|UHD|FHD|HD|SD)[- ][A-Z0-9+&]{1,8}|[A-Z0-9]{1,8}\+|TOP|OSN|AMZN|VIP)\s+-\s+/, ''); // "4K-OSN+ - ", "D+ - ", "TOP - "
+  if (n === tagged) n = n.replace(/^(?:[A-Z]{2}|(?:ENG|AMZ|DSNP|ATVP|VOD|MULTI|4K|UHD|FHD|HD|eng|amz|dsnp|atvp|vod|multi|4k|uhd|fhd|hd))\s*[:-]\s+/, ''); // "EN - ", "UK: "
   let year = null;
   const m = YEAR.exec(n);
   if (m) year = m[1] != null ? m[1] : m[2];
@@ -87,7 +92,8 @@ export async function findId(kind, name, known) {
   if (cn[0] === '') return null;
   const ck = `${CACHE_PREFIX}${kind}:${cn[0].toLowerCase()}:${cn[1] === null ? '' : cn[1]}`;
   const hit = ls().getItem(ck);
-  if (hit !== null) return hit === '' ? null : hit;
+  if (hit !== null && /^\d+$/.test(hit)) return hit;
+  if (hit !== null && hit[0] === '-' && Date.now() - Number(hit.slice(1)) < WEEK) return null; // not there: asked again next week
   let id = null;
   try {
     const search = async (q, year) => {
@@ -99,12 +105,14 @@ export async function findId(kind, name, known) {
     let r = await search(cn[0], cn[1]);
     if (!r.length && cn[1] !== null && cn[2] !== cn[0]) r = await search(cn[2], null); // the number is part of the title
     if (!r.length && cn[1] !== null) r = await search(cn[0], null);                    // wrong year in the name: try without
+    const bare = cn[0].replace(/^[A-Z0-9+&]{2,8}\s+-\s+/, ''); // a provider's tag we don't know: "XYZ - Name"
+    if (!r.length && bare && bare !== cn[0]) r = await search(bare, cn[1]);
     if (r.length && r[0] && r[0].id != null) id = String(r[0].id);
   } catch {
     state.failed = true;
     return null; // offline: try again next time
   }
-  try { ls().setItem(ck, id === null ? '' : id); } catch { /* storage full: look it up again next time */ }
+  try { ls().setItem(ck, id === null ? `-${Date.now()}` : id); } catch { /* storage full: look it up again next time */ }
   return id;
 }
 
@@ -158,7 +166,6 @@ export async function art(kind, id) {
 }
 
 const DETAILS = new Map();
-const WEEK = 7 * 86400000;
 
 /**
  * What Home shows under a card you're on, Netflix-style: {genres, year, seasons, runtime, cert,
@@ -197,6 +204,40 @@ export async function details(kind, id) {
   DETAILS.set(ck, d);
   return d;
 }
+
+/**
+ * The details for a card, from TMDB, or from the provider when TMDB doesn't know the title (or has
+ * no summary for it). Always something: at the least "Film · 2022".
+ */
+export async function about(it) {
+  const film = it.type === 'movie'; const ep = it.type === 'episode';
+  const kind = film ? MOVIE : TV; const name = ep && it.parentName ? it.parentName : it.name;
+  let d = await details(kind, await findId(kind, name, it.tmdb));
+  if (!d && it.tmdb) d = await details(kind, await findId(kind, name, null)); // the provider's id was wrong
+  if (d && d.overview) return d;
+  const own = ep ? it.parentId : it.id; const ck = `own:${kind}:${own}`;
+  if (DETAILS.has(ck)) return DETAILS.get(ck);
+  let info = null;
+  try {
+    const r = await (film ? api.vodInfo(own) : api.seriesInfo(own));
+    info = r && r.info && typeof r.info === 'object' && !Array.isArray(r.info) ? r.info : null;
+    if (!d && info) d = await details(kind, text(info.tmdb_id) || text(info.tmdb));
+  } catch { /* the provider can't be reached: what the name says */ }
+  const o = { genres: [], year: '', seasons: 0, overview: '', logo: null, backdrop: null, cert: '', runtime: '', ...(d || {}) };
+  if (!o.year) o.year = cleanName(name)[1] || '';
+  if (info) {
+    if (!o.overview) o.overview = text(info.plot) || text(info.description);
+    const date = text(info.releasedate) || text(info.releaseDate) || text(info.release_date);
+    if (!o.year && /^(?:19|20)\d{2}/.test(date)) o.year = date.slice(0, 4);
+    const genre = text(info.genre).split(/[,/|]/)[0].trim();
+    if (!o.genres.length && genre) o.genres = [genre];
+    const mins = Math.floor((Number(info.duration_secs) || 0) / 60);
+    if (film && !o.runtime && mins > 0) o.runtime = mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`;
+    DETAILS.set(ck, o);
+  }
+  return o;
+}
+const text = (v) => { const s = v == null || typeof v === 'object' ? '' : String(v).trim(); return s === 'null' || s === '0' ? '' : s; };
 
 /** "Series · Thriller · 2026 · 2 Seasons" (the age rating is drawn separately). */
 export function detailsLine(d, series) {

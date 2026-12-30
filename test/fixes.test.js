@@ -367,14 +367,14 @@ describe('Match.rankAsync', () => {
   const lib = Array.from({ length: 9000 }, (_, i) => ({ type: 'movie', id: String(i), name: i % 7 === 0 ? `The Matrix ${i}` : i % 11 === 0 ? `UK: Matrix Reloaded ${i}` : `Film ${i}` }));
 
   it('gives rank()\'s hits in rank()\'s order, yielding between slices', async () => {
-    vi.useFakeTimers();
-    const st = vi.spyOn(globalThis, 'setTimeout');
     const p = match.rankAsync(lib, 'matrix', 120, { slice: 2000 });
     let out; p.then((v) => { out = v; });
     await Promise.resolve();
     expect(out).toBeUndefined(); // not one synchronous task
-    await vi.runAllTimersAsync();
-    expect(st).toHaveBeenCalledTimes(4); // 9000 items: after 2000, 4000, 6000, 8000
+    let asked = 0;
+    await match.rankAsync(lib, 'matrix', 120, { slice: 2000, cancelled: () => { asked++; return false; } });
+    expect(asked).toBe(4); // 9000 items: after 2000, 4000, 6000, 8000
+    await p;
     expect(out.map((x) => x.id)).toEqual(match.rank(lib, 'matrix', 120).map((x) => x.id));
     expect(out.length).toBe(120);
   });

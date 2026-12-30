@@ -30,7 +30,8 @@ import { createGlider } from '../ui/glider.js';
 import { createVList } from '../ui/vlist.js';
 import { showDialog } from '../ui/dialog.js';
 import { toast } from '../ui/toast.js';
-import { rowCell, pillInput, watchedBadge } from '../ui/widgets.js';
+import * as newEps from '../new-episodes.js';
+import { rowCell, pillInput, watchedBadge, newBadge } from '../ui/widgets.js';
 import * as pictures from '../pictures.js';
 import { createKeypad } from '../ui/keypad.js';
 import { u, LONG_PRESS_MS } from '../ui/theme.js';
@@ -99,7 +100,7 @@ export function browseView(type) {
     let catsBox; let catScroller; let catHint; let mid; let searchBox; let keys; let frame; let contentScroller;
     let emptyEl; let spinner; let info = null; let preview = null;
     let catList; let content; let catGlider; let contentGlider = null;
-    let cats = []; let items = []; let favSet = new Set(); let watchedSet = new Set();
+    let cats = []; let items = []; let favSet = new Set(); let watchedSet = new Set(); const freshSet = newEps.seriesWithNew();
     let currentCat = null; let activeIdx = -1; let picked = false; let hideActive = true; let slideDir = 1;
     let loadToken = 0; let searchToken = 0; let searchResults = [];
     let pendingCat = null; let pendingEpg = null; let pendingSearch = null; let tourTimer = null; let cancelTour = null;
@@ -182,6 +183,7 @@ export function browseView(type) {
       art.appendChild(img);
       pictures.load(img, it.icon, it);
       if (watched) art.appendChild(watchedBadge());
+      if (newEps.has(it, freshSet)) art.appendChild(newBadge());
       const name = document.createElement('span'); name.className = 'title'; name.textContent = title;
       b.append(art, name);
       return b;
@@ -198,7 +200,8 @@ export function browseView(type) {
       catsBox = document.createElement('div'); catsBox.className = 'b-cats';
       catScroller = document.createElement('div'); catScroller.className = 'b-catlist';
       catHint = document.createElement('div'); catHint.className = 'b-cathint'; catHint.textContent = B.CAT_HINT;
-      catsBox.append(catScroller, catHint);
+      const catHead = document.createElement('div'); catHead.className = 'b-cathead'; catHead.textContent = 'CATEGORIES';
+      catsBox.append(catHead, catScroller, catHint);
 
       mid = document.createElement('div'); mid.className = 'b-mid';
       searchBox = pillInput(B.searchHint(type), 'text');
@@ -264,7 +267,7 @@ export function browseView(type) {
         + '<div class="b-preview"><div class="b-logo"><img alt="" hidden></div></div>'
         + '<div class="b-text">'
         + '<div class="b-name"></div>'
-        + '<div class="b-label">NOW</div><div class="b-now"></div>'
+        + '<div class="b-label b-now-label">NOW</div><div class="b-now"></div>'
         + '<div class="b-time-row"><span class="b-time"></span><span class="b-progress"></span></div>'
         + '<div class="b-desc"></div>'
         + '<div class="b-label">UP NEXT</div><div class="b-next"></div>'

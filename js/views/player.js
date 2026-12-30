@@ -2,8 +2,8 @@
 //
 // Live TV: ▲/▼ and CH+/CH− change channel (the banner at once, the stream 350 ms after the last
 // press), OK the Channels list, Hold OK favourite / subtitles & audio, ◀ ▶ INFO the banner.
-// Films & episodes: OK play/pause, ◀ back 5 s, ▶ forward 10 s (presses add up), ▼ scrub, Hold OK
-// subtitles, audio & picture, Skip Intro during an episode's opening titles (OK), and the Next
+// Films & episodes: OK play/pause, ◀ back 5 s, ▶ forward 10 s (presses add up), ▲ moves along the
+// bar, ▼ the buttons under it, Hold OK subtitles, audio & picture, Skip Intro during an episode's opening titles (OK), and the Next
 // Episode / Next in Queue card near the end (when the credits start, if the intro database knows).
 //
 // Params: { queue: Item[], index } (Open.play), or the older shapes { channels, index } (live)
@@ -31,8 +31,10 @@ import { fmt, joinNonEmpty, favToast } from '../home-rows.js';
 
 export const BACK_MS = 5000;
 export const FORWARD_MS = 10000;
-export const VOD_HINT = `◀  5 sec      ▶  10 sec      OK  Play / Pause      ▲  More      ▼  Settings      ${HOLD_OK}  Subtitles, Audio & Picture`;
-export const SETTINGS_HINT = 'OK  Subtitles, Audio & Picture      ▲  Scrub along the bar      Back  Hide';
+export const VOD_HINT = `◀  5 sec      ▶  10 sec      OK  Play / Pause      ▲  Move along the bar      ▼  Buttons      ${HOLD_OK}  Subtitles & Audio`;
+export const BUTTONS_HINT = '◀ ▶  Choose      OK  Select      ▲  Move along the bar      Back  Hide';
+/** On the buttons, the controls stay up longer. */
+export const BUTTONS_MS = 8000;
 export const SCRUB_HINT = '◀ ▶  Move (hold to go faster)      OK  Play from here      Back  Cancel';
 export const LIVE_HINT = `▲▼  Change channel      OK  Channel list      ${HOLD_OK}  Favourite, subtitles, audio & picture`;
 export const CHANNELS_HINT = `${HOLD_OK}  Add or remove favourite`;
@@ -48,23 +50,17 @@ export const RETRY_MS = 1500;
 export const END_RETRIES = 3;       // a stream that ends early is reconnected this many times
 export const GIVE_UP_MS = 2500;     // "The stream stopped": then back
 export const SKIP_LABEL = 'OK   Skip Intro';
-/** Netflix-style top row: Back, Play From Beginning, Next Episode, Episodes, Settings. */
-export const TOP_BACK = 0; export const TOP_RESTART = 1; export const TOP_NEXT = 2; export const TOP_EPISODES = 3; export const TOP_SETTINGS = 4;
-const TOP_NAMES = ['Back', 'Play From Beginning', 'Next Episode', 'Episodes', 'Settings'];
-const TOP_ICONS = [
-  '<path d="M20 12H5M11 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
-  '<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4v4.5H9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 9.2v5.6l4.6-2.8z" fill="currentColor"/>',
-  '<path d="M6 5.5v13l9.5-6.5z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><path d="M18.5 5.5v13" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>',
-  '<rect x="3" y="7" width="14" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M7 4h12a2 2 0 0 1 2 2v9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>',
-  '<path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>',
-];
+/** The buttons under the bar (PlayerTop.java). */
+export const TOP_RESTART = 1; export const TOP_NEXT = 2; export const TOP_EPISODES = 3; export const TOP_SETTINGS = 4;
+export const TOP_REWIND = 5; export const TOP_PLAY = 6; export const TOP_FORWARD = 7;
+const PLAY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="p-play" d="M7 4.5v15l12.5-7.5z"/><path class="p-pause" d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z"/></svg>';
 export const SKIP_RECAP_LABEL = 'OK   Skip Recap';
 export const FADE_IN = 200;
 export const FADE_OUT = 250;
 export const COACH_LIVE = { title: 'Watching Live TV', body: `▲ ▼  Change channel\nOK  Channel list\n◀ ▶  Channel info\n${HOLD_OK}  Favourite, subtitles & audio\nBack  Leave` };
 export const COACH_VOD = {
   title: 'Watching films & series',
-  body: `OK  Pause / play\n◀  Back 5 seconds     ▶  Forward 10 seconds (press again to go further)\n▲  Back, Play From Beginning, Next Episode, Episodes\n▼  Settings; ▲ from there to scrub along the bar (◀ ▶, OK to jump there)\n${HOLD_OK}  Subtitles, audio, picture & favourite\nBack  Leave — your place is saved`,
+  body: `OK  Pause / play\n◀  Back 5 seconds     ▶  Forward 10 seconds (press again to go further)\n▲  Move along the bar (◀ ▶, OK to jump there)\n▼  Subtitles & audio, Play From Beginning, Episodes, Next Episode\n${HOLD_OK}  Subtitles, audio, picture & favourite\nBack  Leave — your place is saved`,
 };
 
 export const KEY = {
@@ -121,11 +117,10 @@ export function playerView() {
   let root; let host; let queue = []; let index = 0;
   let alive = false;
   // overlays
-  let setBtn; let setLabel; let setOn = false; let setOk = false;
   let vod; let vodSub; let vodTitle; let bubble; let scrubRow; let scrubCard; let scrubTime; let vodBar; let timeLeft; let timeRight; let vodHint;
   let center; let banner; let liveLogo; let logoOf = null; let liveNum; let liveName; let liveNow; let liveTime; let liveBar; let liveNext;
   let spinner; let errorEl; let statusEl; let nextCard; let subs; let skipBtn;
-  let topEl; let topRow; let topLabel; let topInfo; let topTitle; let topSub; let epSheet;
+  let topEl; let topRow; let topInfo; let topTitle; let topSub; let epSheet;
   let topShown = []; let topFocus = -1; let topOk = false; let nextName = 'Next Episode';
   let chSheet; let chList; let chGlider; let playingId = null; let trSheet; let trList;
   let favIds = new Set(); // the favourite channels, read once per paint of the Channels list
@@ -162,7 +157,7 @@ export function playerView() {
   function fade(e, show) {
     if (!e) return;
     if (e === vod && topEl) { // the top row comes and goes with the bottom controls
-      if (!show) leaveTop();
+      if (!show) leaveButtons();
       fade(topEl, show);
     }
     clearTimeout(fadeTimers.get(e));
@@ -196,31 +191,25 @@ export function playerView() {
     scrubCard.appendChild(scrubTime); scrubRow.appendChild(scrubCard);
     vodBar = createSeekBar({ height: 28, barHeight: 7 });
     vodBar.el.classList.add('pl-vod-bar');
-    const times = el('div', 'pl-times');
     timeLeft = el('div', 'pl-time-left'); timeRight = el('div', 'pl-time-right');
-    times.append(timeLeft, timeRight);
     vodHint = el('div', 'pl-hint pl-vod-hint', VOD_HINT);
-    // ▼ while playing: a settings button under the bar (Netflix-style)
-    const controls = el('div', 'pl-controls');
-    setBtn = el('div', 'pl-set-btn');
-    setBtn.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${TOP_ICONS[TOP_SETTINGS]}</svg>`;
-    setLabel = el('div', 'pl-set-label', 'SUBTITLES, AUDIO & PICTURE');
-    controls.append(setBtn, setLabel);
-    // The title shows at the top right while paused, not above the bar as well
+    // The pane: time | bar | time left, the row of buttons (▼), and what the remote does
+    const pane = el('div', 'pl-pane');
+    const line = el('div', 'pl-line');
+    line.append(timeLeft, vodBar.el, timeRight);
+    topRow = el('div', 'pl-buttons');
+    pane.append(line, topRow, vodHint);
+    // The title shows at the top left, not above the bar as well
     vodSub.hidden = true; vodTitle.hidden = true;
-    vod.append(vodSub, vodTitle, bubble, scrubRow, vodBar.el, times, controls, vodHint);
+    vod.append(vodSub, vodTitle, bubble, scrubRow, pane);
     p.appendChild(vod);
 
-    // Top row (Netflix): Back, Play From Beginning, Next Episode, Episodes, Settings; title at the right when paused
+    // The title, on a pane at the top left
     topEl = el('div', 'pl-top pl-fade'); topEl.hidden = true;
-    const topLeft = el('div', 'pl-top-left');
-    topRow = el('div', 'pl-top-row');
-    topLabel = el('div', 'pl-top-label');
-    topLeft.append(topRow, topLabel);
-    topInfo = el('div', 'pl-top-info'); topInfo.hidden = true;
+    topInfo = el('div', 'pl-top-info');
     topTitle = el('div', 'pl-top-title'); topSub = el('div', 'pl-top-sub');
     topInfo.append(topTitle, topSub);
-    topEl.append(topLeft, topInfo);
+    topEl.append(topInfo);
     p.appendChild(topEl);
 
     nextCard = createNextUpCard(p);
@@ -332,7 +321,6 @@ export function playerView() {
       topTitle.textContent = ep ? (it.parentName || it.name || '') : (it.name || '');
       topSub.textContent = ep ? `${it.season >= 0 ? `S${it.season}: ` : ''}E${it.num} “${it.name || ''}”` : '';
       topSub.hidden = !ep;
-      topInfo.hidden = true;
       refreshTop();
       showOverlay(true);
     }
@@ -416,13 +404,13 @@ export function playerView() {
   function onPlayingChanged(playing) {
     center.classList.toggle('paused', !playing);
     if (isLive()) return;
-    if (topInfo) topInfo.hidden = !(!playing && player.isReady()); // the title shows at the top right while paused
+    const pb = topRow && topRow.querySelector('.play'); if (pb) pb.classList.toggle('paused', !playing);
     if (!playing && player.isReady()) {
       center.hidden = false;
       showOverlay(false);
     } else {
       center.hidden = true;
-      if (playing && shown(vod)) later('hideOverlay', () => { if (topFocus < 0) fade(vod, false); }, OVERLAY_MS);
+      if (playing && shown(vod)) later('hideOverlay', () => { fade(vod, false); }, topFocus >= 0 ? BUTTONS_MS : OVERLAY_MS);
     }
   }
 
@@ -458,7 +446,7 @@ export function playerView() {
     updateProgress(true);
     fade(vod, true);
     cancel('hideOverlay');
-    if (autoHide && player.isPlaying()) later('hideOverlay', () => { if (topFocus < 0) { setSettings(false); fade(vod, false); } }, OVERLAY_MS);
+    if (autoHide && player.isPlaying()) later('hideOverlay', () => { fade(vod, false); }, topFocus >= 0 ? BUTTONS_MS : OVERLAY_MS);
   }
 
   function updateProgress(force = false) {
@@ -556,63 +544,63 @@ export function playerView() {
 
   // ------------------------------------------------------------ top row & episodes
 
-  /** Which buttons this film / episode gets: Next only when there is something next. */
+  /**
+   * Which buttons this film / episode gets: Audio & Subtitles and Play From Beginning on the left,
+   * back / pause / forward in the middle, Episodes and Next Episode (when there is one) on the right.
+   */
   function refreshTop() {
     if (!topRow || isLive()) return;
-    const cur = current();
-    const nx = upNext();
-    const ep = cur.type === EPISODE;
-    topShown = [TOP_BACK, TOP_RESTART];
-    if (nx) topShown.push(TOP_NEXT);
-    if (ep) topShown.push(TOP_EPISODES);
-    // Settings is under the bar now (▼), as on Netflix
+    const cur = current(); const nx = upNext(); const ep = cur.type === EPISODE;
     nextName = nx && ep && nx.type === EPISODE && cur.parentId != null && String(cur.parentId) === String(nx.parentId) ? 'Next Episode' : 'Next in Queue';
-    topRow.innerHTML = '';
-    for (const w of topShown) {
-      const b = el('div', 'pl-top-btn');
-      b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${TOP_ICONS[w]}</svg>`;
-      topRow.appendChild(b);
-    }
-    if (topFocus >= topShown.length) topFocus = topShown.length - 1;
+    const on = topFocus >= 0 ? topShown[topFocus] : null;
+    const groups = [
+      [[TOP_SETTINGS, 'Audio & Subtitles'], [TOP_RESTART, 'Play From Beginning']],
+      [[TOP_REWIND, '−5'], [TOP_PLAY, null], [TOP_FORWARD, '+10']],
+      [...(ep ? [[TOP_EPISODES, 'Episodes']] : []), ...(nx ? [[TOP_NEXT, `${nextName}  ▸`]] : [])],
+    ];
+    topShown = groups.flat().map(([w]) => w);
+    topRow.replaceChildren(...groups.map((g, i) => {
+      const box = el('div', `pl-group${i === 1 ? ' mid' : ''}`);
+      for (const [w, text] of g) {
+        const b = el('div', `pl-btn${w === TOP_PLAY ? ' play' : i === 1 ? ' round' : ''}`, text);
+        if (w === TOP_PLAY) { b.innerHTML = PLAY_ICON; b.classList.toggle('paused', player.isReady() && !player.isPlaying()); }
+        b.dataset.which = String(w);
+        box.appendChild(b);
+      }
+      return box;
+    }));
+    if (on !== null) topFocus = Math.max(0, topShown.indexOf(on));
     paintTop();
   }
 
   function paintTop() {
-    [...topRow.children].forEach((b, i) => b.classList.toggle('on', i === topFocus));
-    const w = topShown[topFocus];
-    topLabel.textContent = topFocus < 0 ? '' : (w === TOP_NEXT ? nextName : TOP_NAMES[w]).toUpperCase();
+    [...topRow.querySelectorAll('.pl-btn')].forEach((b, i) => b.classList.toggle('on', i === topFocus));
   }
 
-  /** ▲ from the progress bar: onto Play From Beginning (Netflix's default). */
-  function focusTop() { topFocus = Math.min(1, topShown.length - 1); paintTop(); }
-  function leaveTop() { if (topFocus < 0) return; topFocus = -1; topOk = false; paintTop(); }
+  /** ▼ while playing: the controls come up with the first button chosen. */
+  function focusButtons() {
+    topFocus = 0; paintTop();
+    vodHint.textContent = BUTTONS_HINT;
+    showOverlay(true);
+  }
+  function leaveButtons() {
+    if (topFocus < 0) return;
+    topFocus = -1; topOk = false; paintTop();
+    if (!scrubbing) vodHint.textContent = VOD_HINT;
+  }
   function moveTop(d) { topFocus = Math.max(0, Math.min(topShown.length - 1, topFocus + d)); paintTop(); }
 
   function activateTop() {
     const w = topShown[topFocus];
-    leaveTop();
-    if (w === TOP_BACK) router.back();
-    else if (w === TOP_RESTART) { player.seek(0); player.play(); status('Playing from the beginning'); showOverlay(true); }
+    // these three keep you on the button
+    if (w === TOP_REWIND) { seekBy(-BACK_MS); return; }
+    if (w === TOP_FORWARD) { seekBy(FORWARD_MS); return; }
+    if (w === TOP_PLAY) { togglePause(); return; }
+    leaveButtons();
+    if (w === TOP_RESTART) { player.seek(0); player.play(); status('Playing from the beginning'); showOverlay(true); }
     else if (w === TOP_NEXT) { if (upNext()) playNext(); }
     else if (w === TOP_EPISODES) openEpisodes();
     else if (w === TOP_SETTINGS) openTracks();
-  }
-
-  /** The settings button under the bar: white with its name beside it while chosen. */
-  function setSettings(on) {
-    if (!setBtn || on === setOn) return;
-    setOn = on;
-    if (!on) setOk = false;
-    setBtn.classList.toggle('on', on);
-    setLabel.classList.toggle('on', on);
-    if (!scrubbing) vodHint.textContent = on ? SETTINGS_HINT : VOD_HINT;
-  }
-
-  /** ▼ while playing: the controls come up with the settings button chosen. */
-  function focusSettings() {
-    leaveTop();
-    setSettings(true);
-    showOverlay(true);
   }
 
   /** The series' episodes, every season, opened on the one playing; OK plays one. */
@@ -938,6 +926,7 @@ export function playerView() {
       if (!nx) return;
       const cur = current();
       const sameSeries = cur.type === EPISODE && nx.type === EPISODE && cur.parentId != null && String(cur.parentId) === String(nx.parentId);
+      nextCard.setNext(nx);
       nextCard.setLabel(sameSeries ? 'Next Episode' : 'Next in Queue');
       nextShown = true;
       showSkip(false);
@@ -1076,7 +1065,7 @@ export function playerView() {
   /** Layered Back (onBackPressed). @returns true if the player handled it. */
   function back() {
     if (coach.back()) return true;
-    if (topFocus >= 0) { leaveTop(); showOverlay(true); return true; }
+    if (topFocus >= 0) { leaveButtons(); cancel('hideOverlay'); fade(vod, false); return true; }
     if (scrubbing) { cancelScrub(); return true; }
     if (nextShown) { watchCredits(); return true; }
     if (panelOpen()) { hidePanels(); return true; }
@@ -1102,23 +1091,19 @@ export function playerView() {
       if (okKey) return done();
     }
 
-    // The top row: ◀ ▶ move, OK chooses (on release), ▼ / Back leave it
+    // The buttons under the bar: ◀ ▶ move, OK chooses (on release), ▲ goes up onto the bar, Back
+    // puts the controls away
     if (!isLive() && topFocus >= 0 && !panelOpen() && !scrubbing) {
-      if (k === KEY.LEFT) moveTop(-1);
-      else if (k === KEY.RIGHT) moveTop(1);
-      else if (k === KEY.DOWN || k === KEY.BACK || k === KEY.ESC) { leaveTop(); showOverlay(true); }
-      else if (okKey) { if (!repeat) topOk = true; }
-      return done();
-    }
-
-    // The settings button under the bar: OK opens Subtitles, Audio & Picture, ▲ goes up onto the
-    // bar (scrubbing), Back puts the controls away
-    if (!isLive() && setOn && !panelOpen() && !scrubbing) {
-      if (okKey) { if (!repeat) setOk = true; return done(); }
-      if (k === KEY.UP) { if (!repeat) { setSettings(false); enterScrub(); } return done(); }
-      if (k === KEY.BACK || k === KEY.ESC) { setSettings(false); cancel('hideOverlay'); fade(vod, false); return done(); }
-      if (k === KEY.DOWN || k === KEY.LEFT || k === KEY.RIGHT) { showOverlay(true); return done(); }
-      setSettings(false); // any other key: carry on as usual
+      if (k === KEY.LEFT || k === KEY.RIGHT || k === KEY.DOWN || okKey) {
+        if (k === KEY.LEFT) moveTop(-1);
+        else if (k === KEY.RIGHT) moveTop(1);
+        else if (okKey && !repeat) topOk = true;
+        showOverlay(true); // still here: keep the controls up a while longer
+        return done();
+      }
+      if (k === KEY.UP) { if (!repeat) { leaveButtons(); enterScrub(); } return done(); }
+      if (k === KEY.BACK || k === KEY.ESC) { back(); return done(); }
+      leaveButtons(); // any other key: carry on as usual
     }
 
     // OK: tap on release, hold (450 ms) opens the menu
@@ -1189,7 +1174,7 @@ export function playerView() {
         case KEY.LEFT: case KEY.REWIND: moveScrub(-1, repeatCount); return done();
         case KEY.RIGHT: case KEY.FAST_FORWARD: moveScrub(1, repeatCount); return done();
         case KEY.UP: cancelScrub(); return done();
-        case KEY.DOWN: if (!repeat) { cancelScrub(); focusSettings(); } return done(); // down off the bar: settings
+        case KEY.DOWN: if (!repeat) { cancelScrub(); focusButtons(); } return done(); // down off the bar: the buttons
         case KEY.MENU: cancelScrub(); openTracks(); return done();
         case KEY.PLAY_PAUSE: commitScrub(); return done();
         default: return false;
@@ -1203,9 +1188,9 @@ export function playerView() {
       case KEY.LEFT: case KEY.REWIND: seekBy(-BACK_MS); return done();
       case KEY.RIGHT: case KEY.FAST_FORWARD: seekBy(FORWARD_MS); return done();
       case KEY.UP:
-        if (shown(vod) && !repeat) { focusTop(); showOverlay(false); } else showOverlay(true); // ▲ again: onto the top row
+        if (shown(vod) && !repeat) enterScrub(); else showOverlay(true); // ▲ again: onto the bar
         return done();
-      case KEY.DOWN: if (!repeat) focusSettings(); return done();
+      case KEY.DOWN: if (!repeat) focusButtons(); return done();
       case KEY.MENU: openTracks(); return done();
       default: return false;
     }
@@ -1214,7 +1199,6 @@ export function playerView() {
   function onKeyUp(e) {
     const k = e.keyCode;
     if (topOk && k === KEY.ENTER) { topOk = false; okDown = okHeld = false; e.preventDefault(); activateTop(); return; }
-    if (setOk && k === KEY.ENTER) { setOk = false; okDown = okHeld = false; e.preventDefault(); setSettings(false); openTracks(); return; }
     if (heldKey === k) { heldKey = null; repeatCount = 0; }
     if (!alive || coach.showing() || k !== KEY.ENTER) return;
     if (nextShown && !panelOpen() && !scrubbing) {

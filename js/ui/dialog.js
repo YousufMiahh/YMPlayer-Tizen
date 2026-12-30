@@ -1,6 +1,5 @@
-// AlertDialog as Android shows it: every dialog in the Java is an AlertDialog.Builder with
-// Theme_Material_Dialog_Alert (dark) / Theme_Material_Light_Dialog_Alert (light). Title, message,
-// then the button bar (neutral … negative, positive) or a list of items (Builder.setItems).
+// Every pop-up in the app (GlassDialog.java: Android's own dialog, on a pane of glass). Title,
+// message, then the button bar (neutral … negative, positive) or a list of items (Builder.setItems).
 // D-pad moves between buttons/items, OK picks, Back closes (resolves null).
 export const KEY = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13, BACK: 10009, ESC: 27, IME_DONE: 65376, IME_CANCEL: 65385 };
 
@@ -24,6 +23,7 @@ export const _resetKeys = () => { okDown = false; };
 
 /**
  * @param o.title     string
+ * @param o.header    an element to show instead of it (what the options are for)
  * @param o.message   string (optional)
  * @param o.positive  label (right-most button)    -> resolves 'positive'
  * @param o.negative  label                        -> resolves 'negative'
@@ -48,7 +48,8 @@ export function showDialog(o = {}) {
   box.setAttribute('aria-modal', 'true');
   scrim.appendChild(box);
 
-  if (o.title) {
+  if (o.header) box.appendChild(o.header); // in place of the title
+  else if (o.title) {
     const t = document.createElement('div');
     t.className = 'dialog-title';
     t.textContent = o.title;
@@ -79,7 +80,7 @@ export function showDialog(o = {}) {
     list.className = 'dialog-items';
     o.items.forEach((label, i) => {
       const b = document.createElement('button');
-      b.type = 'button'; b.className = 'dialog-item'; b.textContent = label;
+      b.type = 'button'; b.className = `dialog-item${String(label).startsWith('✕') ? ' away' : ''}`; b.textContent = label;
       b.dataset.value = String(i);
       list.appendChild(b);
       targets.push(b);

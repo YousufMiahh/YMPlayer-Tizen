@@ -31,20 +31,34 @@ export function sectionHeading(text) {
 }
 
 /**
- * SettingsActivity.row(): the whole row is one pill, label on the left (Medium 19u), value on the
- * right (18u, TEXT2, up to 2 lines). Actionable rows take focus and OK; info rows are SURFACE_LO
- * and can't be focused.
+ * SettingsActivity.row(): the whole row is one pill, label on the left with a line about it under
+ * it when there's something to say, value on the right (up to 2 lines), and "›" for one that does
+ * something. Actionable rows take focus and OK; info rows can't be focused.
  */
-export function settingsRow(label, value = '', actionable = true) {
+export function settingsRow(label, value = '', actionable = true, about = '') {
   const r = document.createElement(actionable ? 'button' : 'div');
   if (actionable) r.type = 'button';
   r.className = `srow${actionable ? '' : ' info'}`;
+  const names = document.createElement('span');
+  names.className = 'srow-names';
   const l = document.createElement('span');
   l.className = 'srow-label'; l.textContent = label;
+  names.appendChild(l);
+  if (about) { const d = document.createElement('span'); d.className = 'srow-about'; d.textContent = about; names.appendChild(d); }
   const v = document.createElement('span');
   v.className = 'srow-value'; v.textContent = value;
-  r.append(l, v);
+  r.append(names, v);
+  if (actionable) { const m = document.createElement('span'); m.className = 'srow-more'; m.textContent = '›'; m.setAttribute('aria-hidden', 'true'); r.appendChild(m); }
   return r;
+}
+
+/** An On / Off value drawn as a switch (the word stays, for what reads the screen out). */
+export function asSwitch(v) {
+  const paint = () => v.classList.toggle('on', v.textContent === 'On');
+  v.classList.add('switch');
+  v.nextElementSibling?.remove(); // no "›"
+  new MutationObserver(paint).observe(v, { childList: true, characterData: true, subtree: true });
+  paint();
 }
 
 /** Cards.shelf() title: SemiBold 22u, TEXT2. Optional hint in TEXT3 after a 6-space gap. */
@@ -66,6 +80,14 @@ export function watchedBadge() {
   const b = document.createElement('span');
   b.className = 'watched-badge';
   b.textContent = '✓';
+  return b;
+}
+
+/** Cards.newBadge: "New Episode", for a series that has one you haven't started. */
+export function newBadge() {
+  const b = document.createElement('span');
+  b.className = 'new-badge';
+  b.textContent = 'New Episode';
   return b;
 }
 
@@ -105,7 +127,7 @@ export function rowCell({ title, sub, num, logo, item = null, trail, active } = 
  * an optional one-line subtitle, and a progress bar along the bottom of the art when > 0.
  * Same markup and CSS (.card) as Home's shelves.
  */
-export function card({ shape = 'landscape', image = null, item = null, title = '', sub = '', progress = 0, watched = false } = {}) {
+export function card({ shape = 'landscape', image = null, item = null, title = '', sub = '', progress = 0, watched = false, fresh = false } = {}) {
   const b = document.createElement('button');
   b.type = 'button';
   b.className = `card ${shape}`;
@@ -133,6 +155,7 @@ export function card({ shape = 'landscape', image = null, item = null, title = '
     art.appendChild(bar);
   }
   if (watched) art.appendChild(watchedBadge());
+  if (fresh) art.appendChild(newBadge());
   const t = document.createElement('span');
   t.className = 'title'; t.textContent = title || '';
   b.append(art, t);

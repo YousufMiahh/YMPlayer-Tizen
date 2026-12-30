@@ -8,6 +8,8 @@ import { MOVIE, SERIES, EPISODE } from './item.js';
 import { followingEpisodes } from './detail.js';
 import { createPreview } from './live-preview.js';
 import * as tmdb from './tmdb.js';
+import * as newEps from './new-episodes.js';
+import { newBadge } from './ui/widgets.js';
 
 /** While a key is held down, a card widens only once you stop on it. */
 export const WIDEN_AFTER_MS = 160;
@@ -100,7 +102,7 @@ export function createHomePeek(o) {
   const infoOf = (el) => (el && el.closest ? el.closest('.home-row')?.querySelector('.row-info') || null : null);
 
   /** Under the row, like Netflix: "Series · Thriller · 2026 · 2 Seasons (15)" and the summary. */
-  function showInfo(c, d, series) {
+  function showInfo(c, d, series, it) {
     const box = infoOf(c);
     if (!box) return;
     box.replaceChildren();
@@ -113,6 +115,7 @@ export function createHomePeek(o) {
       b.textContent = d.cert;
       meta.appendChild(b);
     }
+    if (newEps.has(it)) meta.appendChild(newBadge()); // instead of on the card, where the logo goes
     box.appendChild(meta);
     if (d.overview) { const s = document.createElement('p'); s.className = 'ri-sum'; s.textContent = d.overview; box.appendChild(s); }
     if (shownInfo && shownInfo !== box) shownInfo.hidden = true;
@@ -165,11 +168,9 @@ export function createHomePeek(o) {
     const logo = document.createElement('img'); logo.alt = '';
     layer.appendChild(logo);
     const film = it.type === MOVIE;
-    const name = it.type === EPISODE && it.parentName ? it.parentName : it.name;
     let urls = { logo: null, backdrop: null, details: null };
     try {
-      const id = await tmdb.findId(film ? tmdb.MOVIE : tmdb.TV, name, it.tmdb);
-      const d = id ? await tmdb.details(film ? tmdb.MOVIE : tmdb.TV, id) : null;
+      const d = await tmdb.about(it);
       if (d) urls = { logo: d.logo, backdrop: d.backdrop, details: d };
     } catch { /* no art: the poster stays */ }
     await settled;
@@ -186,7 +187,7 @@ export function createHomePeek(o) {
     };
     put(back, urls.backdrop, back);
     put(logo, urls.logo, layer);
-    if (urls.details) showInfo(c, urls.details, !film);
+    if (urls.details) showInfo(c, urls.details, !film, it);
     else { const box = infoOf(c); if (box) { box.replaceChildren(); box.hidden = true; if (shownInfo === box) shownInfo = null; } } // not the last one's details
     if (!urls.backdrop) c.classList.add('peek-plain'); // no wide picture: the poster fills the card
   }

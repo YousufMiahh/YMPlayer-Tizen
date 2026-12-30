@@ -46,11 +46,23 @@ export function compact(it) {
   return c;
 }
 
+/** A name's words, folded and squashed. A plain loop while it's only plain letters. */
+function split(s) {
+  const out = []; let from = -1;
+  for (let i = 0; i <= s.length; i++) {
+    const c = i < s.length ? s.charCodeAt(i) : 32;
+    if (c > 127) return fold(s).split(SPLIT).map(squash).filter(Boolean);
+    if ((c >= 48 && c <= 57) || (c >= 97 && c <= 122) || (c >= 65 && c <= 90)) { if (from < 0) from = i; }
+    else if (from >= 0) { out.push(s.slice(from, i).toLowerCase()); from = -1; }
+  }
+  return out;
+}
+
 /** Item.words: "UK: Premier Sports 1" -> [uk, premier, sports, 1]. */
 export function words(it) {
   let w = WORDS.get(it);
   if (!w) {
-    w = fold(it.name || '').split(SPLIT).map(squash).filter(Boolean);
+    w = split(it.name || '');
     WORDS.set(it, w);
   }
   return w;
@@ -58,7 +70,7 @@ export function words(it) {
 
 /** Match.Query: a search, prepared once. */
 export function query(text) {
-  const w = fold(text == null ? '' : text).split(SPLIT).map(squash).filter(Boolean);
+  const w = split(text == null ? '' : String(text));
   return { words: w, whole: w.join(''), usable: w.join('').length >= 2 };
 }
 
@@ -72,9 +84,7 @@ export function tagLength(t) {
   return i;
 }
 
-const joinFrom = (t, from) => t.slice(from).join('');
-
-function phraseAt(t, from, q) {
+function phraseAt(c, t, from, q) {
   outer:
   for (let i = from; i + q.length <= t.length; i++) {
     for (let k = 0; k < q.length; k++) {
@@ -84,10 +94,10 @@ function phraseAt(t, from, q) {
     return i - from;
   }
   if (q.length === 1) { // "spiderman" typed as one word for "Spider-Man"
-    for (let i = from; i < t.length; i++) {
-      let b = '';
-      for (let j = i; j < t.length && b.length < q[0].length; j++) b += t[j];
-      if (b.startsWith(q[0])) return i - from;
+    let at = 0;
+    for (let i = 0; i < t.length; i++) {
+      if (i >= from && c.startsWith(q[0], at)) return i - from;
+      at += t[i].length;
     }
   }
   return -1;
@@ -104,12 +114,13 @@ export function score(it, q) {
   for (const w of q.words) if (!c.includes(w)) return 0;
   const t = words(it);
   const start = tagLength(t);
-  const core = joinFrom(t, start);
-  const full = start === 0 ? core : joinFrom(t, 0);
-  if (core === q.whole || full === q.whole) return 1000;
-  if (core.startsWith(q.whole) || full.startsWith(q.whole)) return 900;
-  let phrase = phraseAt(t, start, q.words);
-  if (phrase < 0 && start > 0) phrase = phraseAt(t, 0, q.words);
+  let tag = 0; // c is the words joined up; the name proper starts at `tag`
+  for (let i = 0; i < start; i++) tag += t[i].length;
+  const core = c.startsWith(q.whole, tag); const full = c.startsWith(q.whole);
+  if ((core && c.length - tag === q.whole.length) || (full && c.length === q.whole.length)) return 1000;
+  if (core || full) return 900;
+  let phrase = phraseAt(c, t, start, q.words);
+  if (phrase < 0 && start > 0) phrase = phraseAt(c, t, 0, q.words);
   if (phrase >= 0) return 800 - Math.min(phrase, 50);
   if (allWordStarts(t, q.words)) return 600;
   if (c.includes(q.whole)) return 400;
@@ -132,7 +143,31 @@ export function rank(all, text, max) {
   return hits.slice(0, max).map((h) => h.it);
 }
 
-export const RANK_SLICE = 2000;
+export const RANK_SLICE = 250;
+
+/** Lets the page go on for a moment. (A timer inside a timer waits at least 4 ms; a message doesn't.) */
+let port = null; const waiting = [];
+function breathe() {
+  if (typeof MessageChannel !== 'function') return new Promise((r) => { setTimeout(r, 0); });
+  if (!port) { const ch = new MessageChannel(); ch.port1.onmessage = () => { const r = waiting.shift(); if (r) r(); }; if (ch.port1.unref) ch.port1.unref(); port = ch.port2; }
+  return new Promise((r) => { waiting.push(r); port.postMessage(0); });
+}
+
+/** Whether everything `next` finds was also found by `before` ("doct" after "doc", "doctor s" after "doctor"). */
+export function narrows(before, next) {
+  const a = query(before); const b = query(next);
+  return a.usable && a.words.every((w) => b.words.some((x) => x.includes(w)));
+}
+
+/** Gets every name ready to be searched, in idle moments. */
+export async function warm(all, stop = () => false) {
+  for (let i = 0; all && i < all.length;) {
+    const t = Date.now();
+    while (i < all.length && Date.now() - t < 6) for (let n = 0; n < 100 && i < all.length; n++) compact(all[i++]);
+    await new Promise((r) => { setTimeout(r, 8); });
+    if (stop()) return;
+  }
+}
 
 /**
  * rank() in slices, yielding between them (as top10.matchAsync does), so the first search over a
@@ -140,6 +175,8 @@ export const RANK_SLICE = 2000;
  * the remote. Same hits in the same order as rank().
  * @param o.slice     items per slice
  * @param o.cancelled () => bool, checked between slices: a newer search has replaced this one
+ * @param o.keep      an array to fill with everything that matched, in the list's own order: what
+ *                    you type next can only be in there (see narrows)
  * @returns the hits, or null when cancelled
  */
 export async function rankAsync(all, text, max, o = {}) {
@@ -147,13 +184,17 @@ export async function rankAsync(all, text, max, o = {}) {
   if (!q.usable || !all) return [];
   const slice = o.slice || RANK_SLICE;
   const hits = [];
+  let since = Date.now();
   for (let i = 0; i < all.length; i++) {
     consider(all[i], i, q, hits);
-    if ((i + 1) % slice === 0 && i + 1 < all.length) {
-      await new Promise((r) => setTimeout(r, 0));
+    // a breather for the remote every so often: by the clock, as quick names shouldn't wait on it
+    if ((i + 1) % slice === 0 && i + 1 < all.length && (o.slice || Date.now() - since > 12)) {
+      await breathe();
       if (o.cancelled && o.cancelled()) return null;
+      since = Date.now();
     }
   }
+  if (o.keep) for (const h of hits) o.keep.push(h.it);
   hits.sort(byBest);
   return hits.slice(0, max).map((h) => h.it);
 }

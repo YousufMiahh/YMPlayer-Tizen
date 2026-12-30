@@ -120,9 +120,14 @@ describe('Search screen', () => {
     SERIES.push(S('s1', 'Star Trek'));
     await type('star');
     expect(sections().map((s) => s.title)).toEqual(['Movies  ·  40+', 'Series  ·  1']);
-    expect(root.querySelectorAll('[data-slot="1"] .card')).toHaveLength(40);
+    expect(root.querySelectorAll('[data-slot="1"] .card').length).toBeLessThan(40); // the first ones at once…
+    await tick(900);
+    const got = [...root.querySelectorAll('[data-slot="1"] .card .title')].map((t) => t.textContent);
+    expect(got).toHaveLength(40); // …and the rest straight after, each once
+    expect(new Set(got).size).toBe(40);
     chip(2).click(); await tick(); await tick();
     expect(sections()[0].title).toBe('Movies  ·  120+');
+    await tick(1600);
     expect(root.querySelectorAll('.card')).toHaveLength(120);
   });
 

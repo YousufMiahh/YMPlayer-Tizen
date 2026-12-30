@@ -99,7 +99,7 @@ export function saveAccount(acc) {
 
 function isAccountData(k) {
   return /^(fav_|favcat_|pos_|dur_|hist_|lib_time|hide_tags|hide_cat_|show_cat_|catname_|pic_|sync_|rec_block)/.test(k)
-    || k === 'watched' || k === 'queue' || k === 'upnext';
+    || k === 'watched' || k === 'queue' || k === 'upnext' || k === 'neweps';
 }
 
 export function removeAccount(id) {
@@ -394,6 +394,12 @@ export function clearHistory() {
     if (rest.startsWith('pos_') || rest.startsWith('dur_') || rest.startsWith('hist_') || rest === 'upnext') del(k);
   }
 }
+
+/** What's known about the episodes of the series you follow (js/new-episodes.js). On this TV only. */
+export function newEpisodes() {
+  try { const o = JSON.parse(ls().getItem(`${ns()}neweps`)); return o && typeof o === 'object' ? o : {}; } catch { return {}; }
+}
+export const setNewEpisodes = (o) => setJson(`${ns()}neweps`, o);
 
 /** Prefs.continueWatching: movies and episodes started but not finished. */
 export function continueWatching() {
