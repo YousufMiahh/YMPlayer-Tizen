@@ -77,6 +77,8 @@ export function moveFocus(dir) {
     if (all[0]) { focusEl(all[0]); return document.activeElement === all[0]; }
     return false;
   }
+  // The end of a row of cards is the end: Right never carries on into another row.
+  if (dir === 'right' && cur.classList.contains('card') && cur.parentElement.classList.contains('strip') && !cur.nextElementSibling) return false;
   const cr = cur.getBoundingClientRect();
   const cc = center(cr);
   const horiz = dir === 'left' || dir === 'right';

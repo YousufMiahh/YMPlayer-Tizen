@@ -8,7 +8,7 @@ vi.mock('../js/api.js', () => ({
 }));
 
 import * as store from '../js/store.js';
-import { createHomePeek, WIDEN_AFTER_MS, PLAY_AFTER_MS, FILM_START_MS, EPISODE_START_MS } from '../js/home-peek.js';
+import { createHomePeek, WIDEN_AFTER_MS, DRESS_AFTER_MS, PLAY_AFTER_MS, FILM_START_MS, EPISODE_START_MS } from '../js/home-peek.js';
 
 let av; let items;
 function makeCard(it, shape = 'poster') {
@@ -41,9 +41,9 @@ describe('Home card previews', () => {
     const p = peekOf();
     const c = makeCard({ type: 'movie', id: '1', name: 'Heat' });
     c.focus(); p.focus(c);
-    expect(WIDEN_AFTER_MS).toBe(0);
     await vi.advanceTimersByTimeAsync(1);
     expect(c.classList.contains('peek')).toBe(true);
+    await vi.advanceTimersByTimeAsync(DRESS_AFTER_MS);
     expect(c.querySelector('.peek-logo')).not.toBeNull(); // backdrop + logo layer (filled from TMDB when there is one)
     await vi.advanceTimersByTimeAsync(PLAY_AFTER_MS);
     expect(av.open).toHaveBeenCalledWith('http://x/movie/1');

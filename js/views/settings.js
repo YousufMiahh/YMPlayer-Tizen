@@ -11,7 +11,7 @@
 //   SUBTITLES                 Size · Colour · Background · Background Opacity · sample frame
 //   PLAYBACK                  Live Stream Format · Fix Frozen Video Automatically · User Agent
 //   LIBRARY                   Refresh Automatically · Refresh Now · Clear Watch History · Show Tutorial
-//   ABOUT                     Version · What's New, then "Developed by Yousuf Miah"
+//   ABOUT                     Version · Pictures · Previews · Check for Updates · What's New, then "Developed by Yousuf Miah"
 //
 // Android rows left out on purpose: Video Player, Last Error Report and Remembered Player Choices
 // (one engine, AVPlay), and Check for Updates (no APK updates on a TV). The player's Audio Sync
@@ -33,6 +33,9 @@ import { sectionHeading, settingsRow } from '../ui/widgets.js';
 import { bringIntoView, scrollBy } from '../ui/scroll.js';
 import { appVersion } from '../version.js';
 import * as whatsNew from '../whats-new.js';
+import * as pictures from '../pictures.js';
+import { report as previewReport } from '../live-preview.js';
+import * as updater from '../updater.js';
 import {
   SUB_COLOR_NAMES, SUB_COLORS, SUB_SIZE_NAMES, SUB_OPACITY_NAMES, SUB_OPACITY_ALPHA,
 } from '../ui/subtitles.js';
@@ -277,6 +280,9 @@ export function settingsView() {
 
     section('About');
     row('version', 'Version', `YM Player ${appVersion()}`);
+    row('pictures', 'Pictures', pictures.report()); // what went wrong if posters or logos don't show
+    row('previews', 'Previews', previewReport());
+    row('update', 'Check for Updates', 'See if there\'s a newer version', () => { updater.check(true, () => !!root); });
     row('whats_new', "What's New", 'What changed in this version', () => { whatsNew.show(); });
     const credit = document.createElement('p');
     credit.className = 'settings-credit';

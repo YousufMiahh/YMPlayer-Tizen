@@ -17,12 +17,21 @@ const ls = () => globalThis.localStorage;
 
 // ---- raw helpers
 const getStr = (k, d) => { const v = ls().getItem(k); return v === null ? d : v; };
-const setStr = (k, v) => { ls().setItem(k, String(v)); touched(k); };
+/** Storage full: the TMDB look-ups are only a cache, so they make way for what matters. */
+function write(k, v) {
+  try { ls().setItem(k, v); } catch (e) {
+    const old = Object.keys(ls()).filter((x) => x.startsWith('tmdb_'));
+    if (!old.length) throw e;
+    old.forEach((x) => ls().removeItem(x));
+    ls().setItem(k, v);
+  }
+}
+const setStr = (k, v) => { write(k, String(v)); touched(k); };
 const getInt = (k, d) => { const n = parseInt(ls().getItem(k), 10); return Number.isNaN(n) ? d : n; };
 const getBool = (k, d) => { const v = ls().getItem(k); return v === null ? d : v === 'true'; };
 const getJson = (k, d) => { try { const v = JSON.parse(ls().getItem(k)); return v ?? d; } catch { return d; } };
 const getArr = (k) => { const v = getJson(k, []); return Array.isArray(v) ? v : []; };
-const setJson = (k, v) => { ls().setItem(k, JSON.stringify(v)); touched(k); };
+const setJson = (k, v) => { write(k, JSON.stringify(v)); touched(k); };
 const del = (k) => { ls().removeItem(k); touched(k, true); };
 
 // ---- changes to account data (cross-device sync listens: 'pos' for resume points, 'data' for the rest)

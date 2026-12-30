@@ -44,7 +44,8 @@ secrets; it is re-signed for your TV when you install it (below).
 3. Open YM Player from **Vetro**, the launcher on the TV.
 
 To update, install the newer `YMPlayer.wgt` the same way. Accounts, favourites and watch history
-are kept on the TV. The app does not update itself.
+are kept on the TV. The app does not update itself; it tells you when there is a newer release
+(once on launch, or Settings → About → Check for Updates).
 
 ## Remote control
 
@@ -64,7 +65,8 @@ Samsung remotes have no menu key, so anything Android does with ☰ is done by *
 
 These Android features have no equivalent on a Samsung TV and are left out: Audio Sync and the
 choice of video player (AVPlay is the only player and has no audio offset), signing in from your
-phone with a QR code (a TV web app cannot accept connections), and in-app updates.
+phone with a QR code (a TV web app cannot accept connections), and installing updates
+from inside the app (it only says when there is one).
 `docs/parity/` has the full audits and a report for each phase of the rebuild.
 
 ## Development
@@ -74,6 +76,9 @@ phone with a QR code (a TV web app cannot accept connections), and in-app update
     npm run mock                       # the app + a mock Xtream server on http://127.0.0.1:8090 (demo / demo)
     npm run shots                      # screenshots of every screen into tools/shots/out/
     node tools/shots/run.mjs home live # just these screens
+    node tools/shots/check-home.mjs    # drives Home with the remote, checks where every press lands
+    node tools/shots/check-preview.mjs # previews and backup pictures
+    node tools/shots/perf.mjs 4        # smoothness, on a processor slowed 4x
 
 The app lives at the repo root: `config.xml`, `index.html`, `js/` (with `js/ui/` and `js/views/`),
 `css/` and `assets/`. Only those are packaged; tests, tools, docs and `node_modules` are not.

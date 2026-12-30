@@ -19,7 +19,7 @@ const CHROME = process.env.CHROME || '/usr/bin/google-chrome';
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Put an account plus some history and favourites in the app's store, as a returning user. */
-async function seed(page, url, coach = null, extra = {}) {
+export async function seed(page, url, coach = null, extra = {}) {
   const abs = (s) => (s && s.startsWith('/') ? url + s : s);
   const liveItem = (s) => ({ type: 'live', id: String(s.stream_id), name: s.name, icon: abs(s.stream_icon), num: String(s.num), categoryId: s.category_id });
   const movieItem = (s) => ({ type: 'movie', id: String(s.stream_id), name: s.name, icon: abs(s.stream_icon), ext: 'mp4', categoryId: s.category_id, added: s.added });
@@ -78,7 +78,7 @@ async function seedEmpty(page, url) {
  * A stand-in for the TV's AVPlay: a coloured "video plane" fixed behind the page at the rect the
  * app asks for, so the preview's see-through hole can be checked in a desktop browser.
  */
-const FAKE_AVPLAY = `(() => {
+export const FAKE_AVPLAY = `(() => {
   let st = 'NONE';
   const plane = () => {
     let p = document.getElementById('fake-plane');
@@ -101,7 +101,7 @@ const FAKE_AVPLAY = `(() => {
     stop() { st = 'IDLE'; plane().style.display = 'none'; }, setListener() {},
     setDisplayRect(x, y, w, h) { Object.assign(plane().style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' }); },
     setStreamingProperty() {}, prepareAsync(ok) { st = 'READY'; setTimeout(ok, 300); },
-    play() { st = 'PLAYING'; plane().style.display = 'flex'; }, pause() {}, seekTo() {}, getDuration() { return 0; },
+    play() { st = 'PLAYING'; plane().style.display = 'flex'; }, pause() {}, seekTo(ms, ok) { if (ok) setTimeout(ok, 50); }, getDuration() { return 0; },
     getState() { return st; }, setSpeed() {},
   } };
 })();`;

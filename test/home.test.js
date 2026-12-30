@@ -7,7 +7,7 @@ import * as api from '../js/api.js';
 import * as store from '../js/store.js';
 import * as top10 from '../js/top10.js';
 import { router } from '../js/router.js';
-import { homeView, deltaToShow, _memo } from '../js/views/home.js';
+import { homeView, deltaToShow, _memo, _remoteChanged } from '../js/views/home.js';
 import * as rows from '../js/home-rows.js';
 import * as toast from '../js/ui/toast.js';
 
@@ -558,5 +558,27 @@ describe('home library (HomeActivity.startLibrary)', () => {
     await repo.downloadType('movie');
     await settle();
     expect(ids('new_movies')).toEqual(['8', '7']);
+  });
+});
+
+describe('new rows arriving while you are using Home', () => {
+  it('a row that has not changed is kept as it is, focus and all', async () => {
+    store.toggleFav(L('c1')); router.go('home'); await settle(12);
+    const c = card('new_movies', 1); c.focus(); const sec = c.closest('.home-row');
+    store.toggleFav({ type: 'series', id: 'fs', name: 'FavS' });
+    _memo().newSeries = [{ type: 'series', id: 's9', name: 'S9', added: '99' }];
+    _remoteChanged();
+    await settle();
+    expect(card('new_movies', 1)).toBe(c); expect(c.closest('.home-row')).toBe(sec); expect(document.activeElement).toBe(c);
+    expect(ids('new_series')).toEqual(['s9']);
+  });
+  it('a change to the row you are on waits until you leave it', async () => {
+    store.toggleFav(L('c1')); router.go('home'); await settle(12);
+    const c = card('new_movies', 1); c.focus();
+    _memo().newMovies = [M('77', '900')];
+    _remoteChanged(); await settle();
+    expect(document.activeElement).toBe(c); expect(ids('new_movies')).toEqual(['3', '2', '1']);
+    card('fav_live').focus(); await settle();
+    expect(ids('new_movies')).toEqual(['77']); expect(document.activeElement).toBe(card('fav_live'));
   });
 });

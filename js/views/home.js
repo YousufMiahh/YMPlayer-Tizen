@@ -8,6 +8,7 @@ import * as nav from '../nav.js';
 import * as top10 from '../top10.js';
 import * as recs from '../recs.js';
 import * as whatsNew from '../whats-new.js';
+import * as updater from '../updater.js';
 import * as sync from '../sync.js';
 import { showItemMenu } from '../item-menu.js';
 import { showDialog } from '../ui/dialog.js';
@@ -24,17 +25,21 @@ import { LONG_PRESS_MS } from '../ui/theme.js';
 import { isOpen as dialogOpen } from '../ui/dialog.js';
 import { toast } from '../ui/toast.js';
 import * as coach from '../ui/coach.js';
-import { bringIntoView, scrollBy, deltaToShow } from '../ui/scroll.js';
+import { createMover, slideFrom, offsetNow } from '../ui/mover.js';
+import * as pictures from '../pictures.js';
+import { u } from '../ui/theme.js';
 
 export { deltaToShow } from '../ui/scroll.js';
 
 export { FIRST_RUN, WELCOME };
 
 const KEY_ENTER = 13;
+const KEY_LEFT = 37; const KEY_RIGHT = 39; const KEY_DOWN = 40;
 const KEY_MENU = 10133;
 export const TOP10_EVERY = 60 * 60000; // HomeActivity.TOP10_EVERY
 export const COACH_DELAY_MS = 1500;
 export const WHATS_NEW_DELAY_MS = 3000;
+export const UPDATE_DELAY_MS = 6000;
 
 // ------------------------------------------------------------ state kept between visits
 // Android keeps HomeActivity alive under the screens it opens, with its loaded rows and focus.
@@ -42,7 +47,7 @@ export const WHATS_NEW_DELAY_MS = 3000;
 
 const fresh = (acct) => ({
   acct, newMovies: null, newSeries: null, topMovies: null, topSeries: null, topSig: '', recRows: null, recSig: null,
-  loadingNew: false, focus: null, scrollTop: 0,
+  loadingNew: false, focus: null, scrollTop: 0, built: new Map(),
 });
 let memo = fresh('');
 const accountKey = () => { const a = store.current(); return a ? `${a.id}|${a.server}|${a.user}` : ''; };
@@ -57,6 +62,7 @@ let offSync = null;
 /** Tests: forget everything kept between visits. */
 export function _reset() { memo = fresh(''); mounted = null; }
 export const _memo = () => memo;
+export const _remoteChanged = () => { if (mounted) mounted.remoteChanged(); };
 
 /** HomeActivity.loadNewArrivals: movies, then series; each fills its row when ready. */
 async function loadNewArrivals() {
@@ -121,11 +127,12 @@ export function renderCard(row, it, i, watched = null) {
   if (image) b.dataset.art = image;
   const art = document.createElement('span');
   art.className = 'art';
-  if (image) {
-    const img = document.createElement('img');
-    img.src = image; img.alt = ''; img.decoding = 'async';
-    art.appendChild(img);
-  } else if (shape !== POSTER) {
+  // the picture is fetched when the card comes near the screen (fill)
+  const img = document.createElement('img');
+  img.alt = ''; img.decoding = 'async'; img.draggable = false;
+  art.appendChild(img);
+  b._pic = { image, it, wide: shape === LANDSCAPE };
+  if (!image && shape !== POSTER) {
     const ph = document.createElement('span');
     ph.className = 'initials'; ph.textContent = initials(it.name);
     art.appendChild(ph);
@@ -150,27 +157,52 @@ export function renderCard(row, it, i, watched = null) {
   return b;
 }
 
+/** Fetch a card's picture, once. */
+export function fill(card) {
+  const p = card && card._pic;
+  if (!p) return;
+  card._pic = null;
+  const img = card.querySelector('.art img');
+  pictures.load(img, p.image, p.it, { wide: p.wide, ok: () => { const ph = card.querySelector('.initials'); if (ph) ph.remove(); } });
+}
+
+/** Pictures are fetched this many at a time while you're moving, this often (ms). */
+const FILL_AT_ONCE = 4; const FILL_EVERY = 60;
+/** Presses closer together than this are a key held down. */
+const QUICK_MS = 200;
+
+/** What a row shows, so an unchanged row is kept as it is (its pictures, place and preview too). */
+function rowSig(row, watched) {
+  return JSON.stringify([row.key, row.title, row.shape, row.sourceKey || 0, row.items.map((it) => {
+    const c = row.shape === LANDSCAPE ? cwCard(it) : null;
+    return [key(it), it.name, it.icon || '', watched.has(key(it)) ? 1 : 0, c ? [c.image, c.sub, Math.round(c.progress * 100)] : 0];
+  })]);
+}
+
 /** Cards.shelf: title (+ hint on Continue Watching), then a horizontal strip of cards. */
-function renderShelf(row) {
+function renderShelf(row, watched = store.watchedKeys()) { // read once per shelf, not once per card
   const sec = document.createElement('section');
   sec.className = 'home-row';
   sec.dataset.row = row.key; sec.dataset.title = row.title;
   const strip = document.createElement('div');
   strip.className = 'strip';
-  const watched = store.watchedKeys(); // read once per shelf, not once per card
+  const view = document.createElement('div');
+  view.className = 'strip-view';
+  view.appendChild(strip);
   row.items.forEach((it, i) => strip.appendChild(renderCard(row, it, i, watched)));
   // what the card you're on is (filled in by the Home preview), like Netflix
   const info = document.createElement('div');
   info.className = 'row-info'; info.hidden = true;
-  sec.append(shelfTitle(row.title, row.key === 'continue' || row.key === 'queue' || row.sourceKey ? CW_HINT : ''), strip, info);
+  sec.append(shelfTitle(row.title, row.key === 'continue' || row.key === 'queue' || row.sourceKey ? CW_HINT : ''), view, info);
   sec._row = row;
+  sec._strip = createMover(view, strip, false);
   return sec;
 }
 
 // ------------------------------------------------------------ the view
 
 export function homeView() {
-  let root; let screen; let bar; let localEl; let remoteEl; let emptyEl;
+  let root; let screen; let track; let bar; let localEl; let remoteEl; let emptyEl;
   let firstRun = false; let timers = []; let tick = null; let cancelTour = () => {};
   let holdTimer = null; let held = false; let holdCard = null; let holdAt = 0;
   let onKeyUp; let onClick; let onFocusIn; let onVisibility;
@@ -181,41 +213,116 @@ export function homeView() {
   const cards = (sec) => [...sec.querySelectorAll('.card')];
   const shelves = () => [...localEl.children, ...remoteEl.children];
 
+  let page = null;             // the whole of Home, sliding up and down
+  let instant = false;         // the next focus change lands at once (building, coming back)
+  let remoteWaiting = false;   // new library rows are ready, but you're on one of the old ones
+
   function focusCard(card, smooth = false) {
     if (!card) return;
+    instant = !smooth;
     card.focus({ preventScroll: true });
-    reveal(card, smooth);
+    instant = false;
+    showCard(card, smooth); // already had the focus: still brought into view
   }
 
-  function reveal(el, smooth = true) {
-    if (!el || !screen) return;
-    if (el.classList.contains('card')) bringIntoView(el, el.parentElement, false, smooth);
-    bringIntoView(el, screen, true, smooth);
+  /** Top of an element inside Home, wherever Home is scrolled to. */
+  function topOf(el) {
+    let y = 0;
+    for (let e = el; e && e !== track; e = e.offsetParent) y += e.offsetTop;
+    return y;
+  }
+
+  /** The whole row (title, cards, the details under them), and the card with the page's margin beside it. */
+  function showCard(card, smooth) {
+    const sec = card.closest('.home-row');
+    if (!sec || !page) return;
+    const top = topOf(sec);
+    page.show(top, top + sec.offsetHeight + u(16), 0, smooth);
+    sec._strip.show(card.offsetLeft, card.offsetLeft + card.offsetWidth, u(64), smooth);
+    fillAround(sec, Number(card.dataset.tile) || 0);
   }
 
   /**
-   * A card that is widening: scroll its row once, to where the card will be when it has finished
-   * (the card it came from, if that's to its left in the same row, is narrowing at the same time),
-   * rather than chasing it while it grows.
+   * Pictures for what's on screen and next to it, nearest first; the rest wait until you come near.
+   * A few at a time while you're moving, so decoding them never holds a move up.
    */
-  function revealPeek(c, was) {
-    if (!c || !screen) return;
-    const strip = c.parentElement;
-    const art = c.querySelector('.art');
-    const css = getComputedStyle(art);
-    const wide = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--peek-w')) || 0;
-    const u = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--u')) || 1;
-    const W = wide ? wide * u : art.offsetWidth;
-    const narrow = parseFloat(css.minWidth) || art.offsetWidth;
-    let left = c.offsetLeft;
-    if (was && was !== c && was.parentElement === strip && was.offsetLeft < left) {
-      const wa = was.querySelector('.art');
-      if (wa) left -= Math.max(0, wa.offsetWidth - narrow);
+  let wanted = []; let filling = null;
+  function fillAround(sec, at) {
+    const all = shelves(); const r = all.indexOf(sec);
+    sec._at = at;
+    wanted = [];
+    for (const i of [r, r + 1, r - 1, r + 2]) {
+      if (!all[i]) continue;
+      const list = all[i]._strip.track.children; const mid = all[i]._at || 0;
+      for (let c = mid; c < Math.min(list.length, mid + 11); c++) if (list[c]._pic) wanted.push(list[c]);
+      for (let c = mid - 1; c >= Math.max(0, mid - 5); c--) if (list[c]._pic) wanted.push(list[c]);
     }
-    const grow = Math.max(0, W - art.offsetWidth);
-    const d = deltaToShow(left, left + W, strip.scrollLeft, strip.clientWidth, strip.scrollWidth + grow - strip.clientWidth);
-    scrollBy(strip, 'scrollLeft', d, true);
-    bringIntoView(c, screen, true, true);
+    if (instant) { wanted.forEach(fill); wanted = []; } else if (filling === null) fillSome();
+  }
+  function fillSome() {
+    filling = null;
+    if (!root || !wanted.length) return;
+    wanted.splice(0, FILL_AT_ONCE).forEach(fill);
+    filling = setTimeout(fillSome, FILL_EVERY);
+  }
+
+  /**
+   * Runs `change` (a card widening, another going back to normal). The row is laid out once, as it
+   * will end up; the cards on screen that changed place then glide there from where they were, on
+   * the graphics chip: nothing is laid out or repainted while they move.
+   */
+  function glide(card, smooth, change) {
+    const m = card.closest('.home-row')._strip;
+    const at = Number(card.dataset.tile) || 0; const list = m.track.children;
+    const near = [];
+    if (smooth) {
+      for (let c = Math.max(0, at - 3); c < Math.min(list.length, at + 9); c++) {
+        const x = list[c].offsetLeft;
+        if (x > m.pos + m.view + u(200)) break;
+        near.push([list[c], x + offsetNow(list[c])]);
+      }
+    }
+    change();
+    const after = near.map(([c]) => c.offsetLeft); // all read before anything is written
+    near.forEach(([c, x], i) => slideFrom(c, x - after[i]));
+  }
+
+  /**
+   * The card an arrow leads to: along the row (never out of its end into another row), or the one
+   * nearest in the next row. Worked out from where things will be, not from where they are in the
+   * middle of a glide, and without measuring every card on Home.
+   * @returns the card, null (nowhere to go) or undefined (leave it to nav.js)
+   */
+  function neighbour(card, code) {
+    if (code === KEY_LEFT) return card.previousElementSibling;
+    if (code === KEY_RIGHT) return card.nextElementSibling;
+    const sec = card.closest('.home-row'); const all = shelves();
+    const i = all.indexOf(sec) + (code === KEY_DOWN ? 1 : -1);
+    if (i < 0) return undefined;
+    if (!all[i]) return null;
+    const mid = (c, m) => c.offsetLeft + c.offsetWidth / 2 - m.pos;
+    const x = mid(card, sec._strip); const m = all[i]._strip;
+    let best = null; let least = Infinity;
+    for (const c of m.track.children) {
+      const d = Math.abs(mid(c, m) - x);
+      if (d >= least) break; // they only get further away from here
+      best = c; least = d;
+    }
+    return best;
+  }
+
+  let landedAt = 0;
+  /** A card takes the focus. */
+  function land(card) {
+    const sec = card.closest('.home-row');
+    const smooth = !instant;
+    // a key held down: the card widens once you stop, so the row just runs past
+    const now = Date.now(); const quick = smooth && now - landedAt < QUICK_MS;
+    landedAt = now;
+    const before = topOf(sec);
+    glide(card, smooth, () => peek.focus(card, quick));
+    page.shift(topOf(sec) - before); // details put away in a row above: stay where we are, then glide
+    showCard(card, smooth);
   }
 
   /** HomeActivity.focusFirstCard. With no cards at all, the window's first focusable is the Home tab. */
@@ -231,27 +338,60 @@ export function homeView() {
     emptyEl.hidden = !none;
   }
 
-  function buildLocal() {
-    localEl.replaceChildren(...localRows().map(renderShelf));
+  /**
+   * Puts these rows in `box`. A row that hasn't changed stays exactly as it is, so nothing flashes,
+   * reloads or loses its place; only new or changed ones are made.
+   */
+  function fillRows(box, rows) {
+    const watched = store.watchedKeys();
+    const f = active(); const anchor = f && f.closest && f.closest('.home-row');
+    const before = anchor && page ? topOf(anchor) : null;
+    const want = rows.map((row) => {
+      const s = rowSig(row, watched);
+      let sec = memo.built.get(s);
+      if (!sec) { sec = renderShelf(row, watched); sec._sig = s; memo.built.set(s, sec); }
+      sec._row = row;
+      return sec;
+    });
+    const keep = new Set(want);
+    for (const c of [...box.children]) if (!keep.has(c)) { c.remove(); memo.built.delete(c._sig); }
+    let ref = box.firstChild;
+    for (const sec of want) {
+      // the row you're on is never moved (that would drop the focus): the others move round it
+      while (ref && ref !== sec && sec.parentNode === box && sec.contains(active())) { const n = ref.nextSibling; box.appendChild(ref); ref = n; }
+      if (ref === sec) ref = ref.nextSibling; else box.insertBefore(sec, ref);
+    }
     updateEmpty();
+    if (before !== null && anchor.isConnected && page) page.shift(topOf(anchor) - before);
+    if (page) {
+      const on = active()?.closest?.('.home-row');
+      if (on) fillAround(on, Number(active().dataset.tile) || 0);
+      else shelves().slice(0, 4).forEach((x) => [...x._strip.track.children].slice(0, 8).forEach(fill));
+    }
   }
 
-  function buildRemote() {
-    remoteEl.replaceChildren(...remoteRows(memo).map(renderShelf));
-    updateEmpty();
-  }
+  const buildLocal = () => fillRows(localEl, localRows());
+  function buildRemote() { remoteWaiting = false; fillRows(remoteEl, remoteRows(memo)); }
 
-  /** A remote list changed: rebuild those rows; focus goes back to the first card if it was in them. */
-  function remoteChanged(checkInside) {
+  /**
+   * New rows have arrived in the background. If the row you're on would change, they wait until you
+   * leave those rows: swapping them lost your place and stopped the preview.
+   */
+  function remoteChanged() {
     if (!root) return;
-    const inRemote = checkInside && remoteEl.contains(active());
+    const f = active();
+    if (remoteEl.contains(f)) {
+      const mine = f.closest('.home-row')._sig; const watched = store.watchedKeys();
+      if (!remoteRows(memo).some((r) => rowSig(r, watched) === mine)) { remoteWaiting = true; return; }
+    }
     buildRemote();
-    if (inRemote || noFocus()) focusFirstCard();
+    if (noFocus()) focusFirstCard();
   }
 
   /** HomeActivity.refreshKeepingPlace: rebuild the local rows, keep focus on the same shelf and card. */
   function refreshKeepingPlace(card) {
     let shelfTitleText = null; let shelfIndex = -1; let cardIndex = 0;
+    const k = card && card.dataset ? card.dataset.key : null; const had = card === active();
     const sec = card && card.closest('.home-row');
     if (sec) {
       cardIndex = Number(card.dataset.tile) || 0;
@@ -261,7 +401,8 @@ export function homeView() {
       }
     }
     buildLocal();
-    if (shelfIndex < 0) { if (!noFocus()) reveal(active(), false); return; }
+    if (shelfIndex < 0) return;
+    if (had && card.isConnected && card === active()) return; // its row didn't change
     let target = [...localEl.children].find((s) => s.dataset.title === shelfTitleText) || null;
     if (!target && localEl.children.length) {
       target = localEl.children[Math.min(shelfIndex, localEl.children.length - 1)];
@@ -270,7 +411,7 @@ export function homeView() {
     if (!target) { focusFirstCard(); return; }
     const list = cards(target);
     if (!list.length) return;
-    focusCard(list[Math.min(cardIndex, list.length - 1)]);
+    focusCard(list.find((c) => c.dataset.key === k) || list[Math.min(cardIndex, list.length - 1)]);
   }
 
   const itemOf = (card) => {
@@ -394,7 +535,12 @@ export function homeView() {
     async mount(rootEl) {
       // Back/backTo remount the entry that is already on top; go/replace/resetTo create a new Home.
       const resumed = router.current()?.name === 'home';
-      if (!resumed) memo = fresh(accountKey());
+      if (!resumed) {
+        // back on the Home tab: start at the top again, but with the rows already made
+        const { built, acct } = memo;
+        memo = fresh(accountKey());
+        if (acct === memo.acct) { memo.built = built; for (const s of built.values()) { s._strip.to(0, false); s._at = 0; } }
+      }
       else memoNow();
       root = rootEl;
       mounted = { remoteChanged };
@@ -408,17 +554,24 @@ export function homeView() {
       emptyEl = document.createElement('p'); emptyEl.className = 'home-empty'; emptyEl.hidden = true;
       body.append(localEl, remoteEl, emptyEl);
       sec.page.appendChild(body);
+      // the top bar and the rows are one sheet, sliding behind the screen's edges
+      track = document.createElement('div');
+      track.className = 'home-track';
+      track.append(bar.el, sec.page);
+      screen.appendChild(track);
+      page = createMover(screen, track, true);
 
       peek = createHomePeek({
+        widen: (card, change) => { glide(card, true, change); showCard(card, true); },
         itemOf: (card) => { const x = itemOf(card); return x ? x.it : null; },
-        reveal: revealPeek,
-        revealInfo: (el) => { if (screen && root) bringIntoView(el, screen, true, true); },
+        revealInfo: () => { const c = active(); if (root && c && c.classList.contains('card')) showCard(c, true); },
       });
       onFocusIn = (e) => {
-        // back up to the top bar: all the way to the top, as Home first opened
-        if (bar.el.contains(e.target)) { if (screen.scrollTop) scrollBy(screen, 'scrollTop', -screen.scrollTop, true); return; }
-        peek.focus(e.target);
-        if (peek.card !== e.target) reveal(e.target, true); // a widening card is brought into view where it will end up
+        const t = e.target;
+        if (remoteWaiting && !remoteEl.contains(t)) setTimeout(() => { if (root && remoteWaiting) remoteChanged(); }, 0);
+        if (t.classList.contains('card')) { land(t); return; }
+        peek.focus(t);
+        if (bar.el.contains(t)) page.to(0, !instant); // back up to the top bar: all the way to the top, as Home first opened
       };
       screen.addEventListener('focusin', onFocusIn);
       onClick = (e) => {
@@ -446,7 +599,7 @@ export function homeView() {
       if (resumed) {
         buildRemote();
         const saved = memo.focus;
-        screen.scrollTop = memo.scrollTop;
+        page.to(memo.scrollTop, false);
         restoreFocus(saved);
         if ((!memo.newMovies || !memo.newSeries) && !memo.loadingNew) loadNewArrivals();
       } else {
@@ -456,6 +609,7 @@ export function homeView() {
         timers.push(setTimeout(() => { if (root) coach.offer(homeTour); }, COACH_DELAY_MS));
         // Just updated? Say what's new (not over the tutorial or another dialog).
         timers.push(setTimeout(() => { if (root && !coach.showing() && !dialogOpen()) whatsNew.maybeShow(); }, WHATS_NEW_DELAY_MS));
+        timers.push(setTimeout(() => { updater.check(false, () => !!root && !coach.showing() && !dialogOpen()); }, UPDATE_DELAY_MS));
       }
       startTop10();
       loadRecs(); // cached for a few hours
@@ -468,6 +622,13 @@ export function homeView() {
       const onCard = root && f && f.classList && f.classList.contains('card') && root.contains(f);
       if (!onCard) return false;
       if (e.keyCode === KEY_MENU) { e.preventDefault(); menu(f); return true; }
+      if (e.keyCode >= KEY_LEFT && e.keyCode <= KEY_DOWN) {
+        const to = neighbour(f, e.keyCode);
+        if (to === undefined) return false; // up from the first row: the top bar
+        e.preventDefault();
+        if (to) to.focus({ preventScroll: true });
+        return true;
+      }
       if (e.keyCode === KEY_ENTER) {
         // OK is decided on release: a short press opens, a hold (LONG_PRESS_MS) is the menu.
         e.preventDefault();
@@ -485,7 +646,7 @@ export function homeView() {
     },
     unmount() {
       if (peek) { peek.release(); peek = null; }
-      if (screen) { rememberFocus(); memo.scrollTop = screen.scrollTop; }
+      if (screen) { rememberFocus(); memo.scrollTop = page.pos; }
       mounted = null;
       if (offSync) { offSync(); offSync = null; }
       cancelTour(); coach.dismiss();
@@ -495,7 +656,8 @@ export function homeView() {
       document.removeEventListener('keyup', onKeyUp);
       document.removeEventListener('visibilitychange', onVisibility);
       if (screen) screen.removeEventListener('focusin', onFocusIn);
-      root = screen = bar = localEl = remoteEl = emptyEl = null;
+      clearTimeout(filling); filling = null; wanted = [];
+      root = screen = track = page = bar = localEl = remoteEl = emptyEl = null;
     },
   };
 }

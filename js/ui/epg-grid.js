@@ -5,6 +5,7 @@
 // Android draws it on a canvas; here the rows are DOM, windowed with js/ui/vlist.js so a category
 // of thousands of channels costs the same as one of ten. The highlight is a time ("cursor"), so
 // moving up or down lands on whatever is on at that time in the next row.
+import * as pictures from '../pictures.js';
 import { createVList } from './vlist.js';
 import { u } from './theme.js';
 import * as Guide from '../guide.js';
@@ -157,11 +158,9 @@ export function createEpgGrid(o) {
     const num = document.createElement('span'); num.className = 'g-num';
     num.textContent = ch.num == null || ch.num === '' ? String(i + 1) : String(ch.num);
     const logo = document.createElement('span'); logo.className = 'g-logo';
-    if (ch.icon) {
-      const img = document.createElement('img'); img.alt = ''; img.src = ch.icon;
-      img.onerror = () => img.remove();
-      logo.appendChild(img);
-    }
+    const img = document.createElement('img'); img.alt = ''; img.decoding = 'async';
+    logo.appendChild(img);
+    pictures.load(img, ch.icon, ch);
     const name = document.createElement('span'); name.className = 'g-name'; name.textContent = ch.name || '';
     c.append(num, logo, name);
     return c;

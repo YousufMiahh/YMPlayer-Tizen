@@ -1,5 +1,6 @@
 // Small builders ported from Ui.java / Cards.java / Adapters.java / SettingsActivity.section().
 // Styling lives in css/ui.css; these only produce the markup.
+import * as pictures from '../pictures.js';
 
 /** Ui.button(): translucent pill, white with dark text when focused, lifts 1.06. */
 export function pillButton(label, attrs = {}) {
@@ -78,7 +79,7 @@ export function initials(name) {
  * Adapters.RowCell: [num] [logo] title/sub [trail]. Focus (hot) = white pill (or the glider behind
  * it), active = SURFACE_HI pill.
  */
-export function rowCell({ title, sub, num, logo, trail, active } = {}) {
+export function rowCell({ title, sub, num, logo, item = null, trail, active } = {}) {
   const b = document.createElement('button');
   b.type = 'button';
   b.className = `row-cell${active ? ' active' : ''}`;
@@ -87,7 +88,7 @@ export function rowCell({ title, sub, num, logo, trail, active } = {}) {
   }
   if (logo !== undefined) {
     const l = document.createElement('span'); l.className = 'rc-logo';
-    if (logo) { const img = document.createElement('img'); img.src = logo; img.alt = ''; l.appendChild(img); }
+    if (logo || item) { const img = document.createElement('img'); img.alt = ''; img.decoding = 'async'; l.appendChild(img); pictures.load(img, logo, item); }
     b.appendChild(l);
   }
   const col = document.createElement('span'); col.className = 'rc-col';
@@ -104,22 +105,25 @@ export function rowCell({ title, sub, num, logo, trail, active } = {}) {
  * an optional one-line subtitle, and a progress bar along the bottom of the art when > 0.
  * Same markup and CSS (.card) as Home's shelves.
  */
-export function card({ shape = 'landscape', image = null, title = '', sub = '', progress = 0, watched = false } = {}) {
+export function card({ shape = 'landscape', image = null, item = null, title = '', sub = '', progress = 0, watched = false } = {}) {
   const b = document.createElement('button');
   b.type = 'button';
   b.className = `card ${shape}`;
   if (image) b.dataset.art = image;
   const art = document.createElement('span');
   art.className = 'art';
-  if (image) {
-    const img = document.createElement('img');
-    img.src = image; img.alt = ''; img.decoding = 'async';
-    art.appendChild(img);
-  } else if (shape !== 'poster') {
-    const ph = document.createElement('span');
+  let ph = null;
+  if (!image && shape !== 'poster') {
+    ph = document.createElement('span');
     ph.className = 'initials'; ph.textContent = initials(title);
-    art.appendChild(ph);
   }
+  if (image || item) {
+    const img = document.createElement('img');
+    img.alt = ''; img.decoding = 'async';
+    art.appendChild(img);
+    pictures.load(img, image, item, { wide: shape === 'landscape', ok: () => { if (ph) ph.remove(); } });
+  }
+  if (ph) art.appendChild(ph);
   if (progress > 0) {
     const bar = document.createElement('span');
     bar.className = 'progress';

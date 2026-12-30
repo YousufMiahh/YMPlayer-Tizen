@@ -103,7 +103,8 @@ export function createTopBar(current, opts = {}) {
   let dwell = null;
 
   function setPill(x, w, animate) {
-    pill.style.transition = animate ? `transform ${GLIDE_MS}ms var(--ease-out), width ${GLIDE_MS}ms var(--ease-out)` : 'none';
+    // only the slide is animated (the graphics chip does that); its width simply becomes the tab's
+    pill.style.transition = animate ? `transform ${GLIDE_MS}ms var(--ease-out)` : 'none';
     pill.style.transform = `translateX(${x}px)`;
     pill.style.width = `${w}px`;
     glide.x = x; glide.w = w;
@@ -115,10 +116,10 @@ export function createTopBar(current, opts = {}) {
     const tx = tabs.offsetLeft + tab.offsetLeft; const tw = tab.offsetWidth;
     pill.style.top = `${tabs.offsetTop + tab.offsetTop}px`;
     pill.style.height = `${tab.offsetHeight}px`;
-    let fx; let fw;
-    if (glide.shown) { fx = glide.x; fw = glide.w; } else if (lastX >= 0 && glideHandoff) {
-      glideHandoff = false; fx = lastX; fw = lastW;
-    } else { fx = tx; fw = tw; }
+    let fx;
+    if (glide.shown) { fx = glide.x; } else if (lastX >= 0 && glideHandoff) {
+      glideHandoff = false; fx = lastX;
+    } else { fx = tx; }
     if (!glide.shown) {
       const s = fx === tx ? 0.92 : 1;
       pillFace.style.transition = 'none';
@@ -131,8 +132,8 @@ export function createTopBar(current, opts = {}) {
     }
     glide.shown = true;
     el.classList.add('has-focus');
-    setPill(fx, fw, false);
-    if (fx !== tx || fw !== tw) {
+    setPill(fx, tw, false);
+    if (fx !== tx) {
       void pill.offsetWidth;
       setPill(tx, tw, true);
     }

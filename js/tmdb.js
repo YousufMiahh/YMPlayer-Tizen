@@ -129,6 +129,22 @@ export async function recommendations(kind, id) {
   return out;
 }
 
+/** The title's poster (or wide picture), for when the provider's own won't load; null if there's none. */
+export async function picture(kind, id, wide) {
+  if (id == null || id === '') return null;
+  const ck = `${CACHE_PREFIX}pic:${kind}:${id}`;
+  let v = ls().getItem(ck);
+  if (v === null) {
+    let r;
+    try { r = await get(`/${kind}/${encodeURIComponent(id)}`); } catch { return null; } // try again next time
+    v = `${r.poster_path || ''}|${r.backdrop_path || ''}`;
+    try { ls().setItem(ck, v); } catch { /* storage full */ }
+  }
+  const [poster, back] = v.split('|');
+  if (back && (wide || !poster)) return `https://image.tmdb.org/t/p/w780${back}`;
+  return poster ? `https://image.tmdb.org/t/p/w342${poster}` : null;
+}
+
 /**
  * The title's logo (the transparent artwork Netflix and Apple TV show instead of the name), as an
  * image URL, or null. English first, then one with no words; remembered per title.

@@ -1,19 +1,20 @@
-/* Home (HomeActivity + Cards.shelf): ONE vertical ScrollView holding the top bar and the shelves,
-   so the bar scrolls away with the rows. Bottom padding 48u. Home moves the scroll itself
-   (data-own-scroll): just enough to show the focused card, like Android's ScrollView. */
-.section-screen.section-home { display: block; overflow-x: hidden; overflow-y: auto; position: relative; scrollbar-width: none; }
-.section-home::-webkit-scrollbar, .home .strip::-webkit-scrollbar { display: none; }
-.section-home .section-page { flex: none; min-height: 0; }
+/* Home (HomeActivity + Cards.shelf): the top bar and the shelves are one sheet (.home-track) that
+   slides up and down behind the screen's edges, and each shelf's cards are a strip that slides
+   sideways (js/ui/mover.js). Both are layers of their own, moved by the graphics chip: nothing is
+   laid out or repainted while they move. Bottom padding 48u. */
+.section-screen.section-home { display: block; overflow: hidden; position: relative; contain: strict; }
+.home-track { position: relative; will-change: transform; }
+.home-track > .section-page { flex: none; min-height: 0; }
 .home { padding-bottom: calc(48 * var(--u)); }
+.home-row { position: relative; contain: layout paint style; }
+.strip-view { position: relative; overflow: hidden; }
 .home .strip {
-  position: relative;
-  display: flex; align-items: flex-start;
+  position: relative; display: flex; align-items: flex-start;
+  width: max-content; min-width: 100%;
   gap: calc(32 * var(--u));
-  padding: calc(22 * var(--u)) 0 calc(22 * var(--u)) calc(64 * var(--u));
-  overflow-x: hidden; overflow-y: hidden;   /* moved by home.js, no scrollbar */
-  scrollbar-width: none;
+  padding: calc(22 * var(--u)) calc(64 * var(--u));
+  will-change: transform;
 }
-.home .strip::after { content: ''; flex: none; width: calc(64 * var(--u)); height: 1px; } /* every card's 32u right margin + the row's 64u right padding */
 .home-empty { margin: 0; padding-top: calc(80 * var(--u)); font-size: calc(18 * var(--u)); color: var(--text2); text-align: center; white-space: pre-line; line-height: var(--lh); }
 .home-empty[hidden] { display: none; }
 
@@ -43,20 +44,19 @@
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 
-/* Smoothness: only the picture's width animates as a card widens (the title and the line under it
-   follow the card instead of animating too), the shelf's layout stays inside the shelf, and the
-   widening card drops its shadow (a big blurred shadow repainted every frame is what stutters). */
-.home .strip { contain: layout style; }
+/* The card you're on is laid out wide straight away; js/ui/mover.js then slides the cards
+   beside it off it and into place, so nothing is laid out while it moves. */
+:root { --peek-w: 523; }
+.home .card.poster .art, .home .card.poster.peek .art { transition: none; }
 .home .card.poster .title, .home .card.poster .sub,
 .home .card.poster.peek .title, .home .card.poster.peek .sub { width: 0; min-width: 100%; transition: none; }
-.home .card.poster.peek .art, .home .card.poster:focus .art { box-shadow: none; }
-/* the poster you're on widens instead of growing: no scale (and no layer per card) */
-.home .card.poster:focus, .home .card.poster.keep-focus { transform: none; }
-/* Widening without redrawing the pictures every frame: they keep their final size and the card's
-   growing edge just uncovers more of them; the row you're on gets its own layers, so the cards
-   beside it slide rather than repaint. */
-:root { --peek-w: 523; }
-.home .card.poster .art { min-width: calc(196 * var(--u)); transition: width 300ms var(--ease-focus); }
-.home .card.poster .art > img:first-child { width: calc(196 * var(--u)); margin: 0 auto; }
+.home .card.poster .art > img:first-child { width: calc(196 * var(--u)); }
+.home .card.poster.peek-plain .art > img:first-child { width: 100%; }
 .home .card.poster .art .peek-back { width: calc(var(--peek-w) * var(--u)); right: auto; }
-.home .strip:focus-within .card { will-change: transform; }
+.home .card.poster.peek .art, .home .card.poster:focus .art { box-shadow: none; }
+/* the poster you're on widens instead of growing: no scale */
+.home .card.poster:focus, .home .card.poster.keep-focus { transform: none; }
+/* a big soft shadow redrawn on every frame is what stutters: it's simply there, or not */
+.home .card .art { transition: none; }
+.row-info.room { visibility: hidden; min-height: calc(92 * var(--u)); }
+.row-info { min-height: calc(92 * var(--u)); }

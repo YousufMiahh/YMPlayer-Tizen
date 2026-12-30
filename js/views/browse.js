@@ -31,6 +31,7 @@ import { createVList } from '../ui/vlist.js';
 import { showDialog } from '../ui/dialog.js';
 import { toast } from '../ui/toast.js';
 import { rowCell, pillInput, watchedBadge } from '../ui/widgets.js';
+import * as pictures from '../pictures.js';
 import { createKeypad } from '../ui/keypad.js';
 import { u, LONG_PRESS_MS } from '../ui/theme.js';
 import { createPreview } from '../live-preview.js';
@@ -146,14 +147,19 @@ export function browseView(type) {
         if (t) { t.textContent = trail; t.hidden = !trail; }
         return el;
       }
-      const b = rowCell({ num: it.num == null || it.num === '' ? String(i + 1) : String(it.num), logo: it.icon || '', title: it.name || '', trail });
+      const b = rowCell({ num: it.num == null || it.num === '' ? String(i + 1) : String(it.num), logo: it.icon || '', item: it, title: it.name || '', trail });
       b.classList.add('channel');
       b.dataset.id = it.id;
       b.tabIndex = -1;
       if (it.icon) b.dataset.art = it.icon;
-      const img = b.querySelector('img');
-      if (img) img.onerror = () => img.remove();
       return b;
+    }
+
+    /** The channel's logo in the info panel. */
+    function infoLogo(it) {
+      const { img } = info;
+      img.hidden = !it.icon;
+      pictures.load(img, it.icon, it, { ok: () => { img.hidden = false; }, none: () => { img.hidden = true; } });
     }
 
     function posterCell(i, el) {
@@ -172,11 +178,9 @@ export function browseView(type) {
       b.dataset.id = it.id;
       if (it.icon) b.dataset.art = it.icon;
       const art = document.createElement('span'); art.className = 'art';
-      if (it.icon) {
-        const img = document.createElement('img'); img.src = it.icon; img.alt = '';
-        img.onerror = () => img.remove();
-        art.appendChild(img);
-      }
+      const img = document.createElement('img'); img.alt = ''; img.decoding = 'async';
+      art.appendChild(img);
+      pictures.load(img, it.icon, it);
       if (watched) art.appendChild(watchedBadge());
       const name = document.createElement('span'); name.className = 'title'; name.textContent = title;
       b.append(art, name);
@@ -273,7 +277,6 @@ export function browseView(type) {
         name: q('.b-name'), now: q('.b-now'), time: q('.b-time'), progress: q('.b-progress'),
         desc: q('.b-desc'), next: q('.b-next'), hint: q('.b-hint'), text: q('.b-text'),
       };
-      info.img.onerror = () => { info.img.hidden = true; };
       preview = createPreview({
         box: info.box, logo: info.logo, radius: u(16),
         holes: () => [document.getElementById('backdrop'), info && info.bg],
@@ -536,14 +539,14 @@ export function browseView(type) {
       if (pos < 0 || pos >= items.length) {
         info.name.textContent = '';
         clearInfo();
-        info.img.hidden = true; info.img.removeAttribute('src');
+        info.img.hidden = true; pictures.clear(info.img);
         preview.stop();
         return;
       }
       const it = items[pos];
       info.name.textContent = it.name || '';
       clearInfo();
-      if (it.icon) { info.img.hidden = false; info.img.src = it.icon; } else { info.img.hidden = true; info.img.removeAttribute('src'); }
+      infoLogo(it);
       if (preview.item !== it) {
         preview.stop(true); // hidden now, closed once you rest
         if (content.hasFocus()) schedulePreview();
@@ -791,7 +794,7 @@ export function browseView(type) {
           if (ch.icon) backdrop.tint(ch.icon);
           const alreadyPlaying = preview.item && preview.item.id === ch.id && preview.item.type === ch.type;
           if (!alreadyPlaying) { // same channel as the list: carry on without restarting
-            if (ch.icon) { info.img.hidden = false; info.img.src = ch.icon; } else { info.img.hidden = true; info.img.removeAttribute('src'); }
+            infoLogo(ch);
             preview.stop();
             schedulePreview();
           }

@@ -1,11 +1,11 @@
 // What changed in this version: the What's New pop-up and the GitHub release notes.
 // Keep it to what fits the pop-up without scrolling: seven short lines.
 export const NOTES = `
-- Smoother: moving along Home's rows and the channel list no longer waits for the last preview to stop.
-- Film & Series Previews can play with sound: Settings → Film & Series Previews → On with sound.
-- Home: the background stays as it is while you move along the rows and previews play, and the preview fits its card.
+- Smoother: Home's rows glide with far less work for the TV, and pictures load only as you get near them.
+- Missing posters and channel logos: found somewhere else when your provider's don't load.
+- Home: the whole row shows as soon as you land on it, and new rows arriving no longer lose your place.
+- When a preview ends, its picture comes back and you stay on the card.
+- Settings → About: Check for Updates, and how pictures and previews are getting on.
 - Hold OK opens the options as soon as you've held it, not when you let go.
-- Next episode in Continue Watching once you finish one (the last 3 minutes count as finished).
-- Home: bigger posters; the one you're on widens with its logo, age rating and summary.
 - Sync with your other devices, encrypted on the TV. Settings → Sync.
 `;

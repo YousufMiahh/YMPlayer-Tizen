@@ -104,6 +104,9 @@ describe('Settings: the list', () => {
       'Show Tutorial | Quick tour of the basics',
       '# ABOUT',
       `Version | YM Player ${VERSION} | info`,
+      'Pictures | Nothing loaded yet | info',
+      'Previews | 0 played, 0 failed | info',
+      "Check for Updates | See if there's a newer version",
       "What's New | What changed in this version",
       `(credit) ${CREDIT}`,
     ]);
@@ -118,7 +121,7 @@ describe('Settings: the list', () => {
     router.go('settings');
     const text = root.textContent;
     for (const gone of ['Dark theme', 'Extras', 'Ambient', 'Phone', 'Subtitle language', 'Audio language',
-      'Video Player', 'Remembered Player Choices', 'Last Error Report', 'Audio Sync', 'Check for Updates']) expect(text).not.toContain(gone);
+      'Video Player', 'Remembered Player Choices', 'Last Error Report', 'Audio Sync']) expect(text).not.toContain(gone);
     expect(root.querySelector('.settings-col input')).toBeNull(); // no inline text fields: values are text, edits are dialogs
     expect(root.querySelector('h1')).toBeNull();
   });

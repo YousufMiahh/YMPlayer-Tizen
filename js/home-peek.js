@@ -9,14 +9,18 @@ import { followingEpisodes } from './detail.js';
 import { createPreview } from './live-preview.js';
 import * as tmdb from './tmdb.js';
 
-export const WIDEN_AFTER_MS = 0;
+/** While a key is held down, a card widens only once you stop on it. */
+export const WIDEN_AFTER_MS = 160;
+/** The wide picture and the details come in once the row has stopped moving. */
+export const DRESS_AFTER_MS = 260;
 export const PLAY_AFTER_MS = 450;
 export const FILM_START_MS = 5 * 60000;
 export const EPISODE_START_MS = 3 * 60000;
 
 /**
  * @param o.itemOf  (card) => the item behind a Home card, or null
- * @param o.reveal  (card) => keep the card on screen as it widens
+ * @param o.widen   (card, change) => runs change (the card widens), gliding the cards beside it along
+ * @param o.revealInfo  the details under the row turned out taller than the room kept for them
  */
 export function createHomePeek(o) {
   let card = null; let widenTimer = null; let playTimer = null; let preview = null; let seq = 0;
@@ -56,6 +60,8 @@ export function createHomePeek(o) {
         holes: () => [document.getElementById('backdrop')],
         enabled: () => store.homePreviews() !== 0,
         muted: () => store.homePreviews() !== 2,
+        // finished, or the stream dropped: back to the picture, still on this card
+        over: () => { if (card) card.classList.remove('peek-playing'); },
       });
     }
     return preview;
@@ -71,10 +77,23 @@ export function createHomePeek(o) {
     if (cover) { cover.style.transition = 'none'; cover.style.opacity = '1'; }
     box = null; cover = null;
     if (card) {
-      card.classList.remove('peek', 'peek-playing');
+      card.classList.remove('peek', 'peek-playing', 'peek-plain');
       for (const el of card.querySelectorAll('.peek-back, .peek-logo')) el.remove();
       card = null;
     }
+  }
+
+  /**
+   * Room for the details as soon as you land on a card, so one scroll shows everything (they
+   * arrive a moment later). The last card's stay until then.
+   */
+  function makeRoom(c) {
+    const box = infoOf(c);
+    if (!box || !box.hidden) return;
+    box.replaceChildren();
+    box.classList.add('room');
+    box.hidden = false;
+    shownInfo = box;
   }
 
   let shownInfo = null;
@@ -98,13 +117,14 @@ export function createHomePeek(o) {
     if (d.overview) { const s = document.createElement('p'); s.className = 'ri-sum'; s.textContent = d.overview; box.appendChild(s); }
     if (shownInfo && shownInfo !== box) shownInfo.hidden = true;
     shownInfo = box;
+    box.classList.remove('room');
     box.hidden = false;
-    if (o.revealInfo) o.revealInfo(box); // the summary under the row, not cut off at the bottom
+    if (o.revealInfo) o.revealInfo(box); // only moves if they turned out taller than the room kept for them
   }
 
-  function focus(el) {
+  /** @param later  one of a run of quick presses: widen when they stop */
+  function focus(el, later = false) {
     if (el === card) return;
-    const was = card;
     // the details under a row stay while you move along it (the next card's replace them)
     if (shownInfo && infoOf(el) !== shownInfo) { shownInfo.hidden = true; shownInfo = null; }
     leave();
@@ -116,8 +136,7 @@ export function createHomePeek(o) {
     const widen = () => {
       widenTimer = null;
       if (my !== seq || card !== document.activeElement) return;
-      card.classList.add('peek');
-      if (o.reveal) o.reveal(card, was); // straight to where it will be once it has widened
+      if (later && o.widen) o.widen(card, () => card.classList.add('peek')); else card.classList.add('peek');
       dress(card, it, my);
       playTimer = setTimeout(async () => {
         playTimer = null;
@@ -132,20 +151,19 @@ export function createHomePeek(o) {
         p.start(w.item, w.from);
       }, PLAY_AFTER_MS);
     };
-    if (WIDEN_AFTER_MS > 0) widenTimer = setTimeout(widen, WIDEN_AFTER_MS); else widen();
+    makeRoom(card);
+    if (later) widenTimer = setTimeout(widen, WIDEN_AFTER_MS); else widen();
   }
 
   /** The widened card's picture: TMDB's wide backdrop and the title's logo, faded in when they're here. */
   async function dress(c, it, my) {
     const art = c.querySelector('.art');
     if (!art) return;
+    const settled = new Promise((r) => { setTimeout(r, DRESS_AFTER_MS); });
     const back = document.createElement('img'); back.className = 'peek-back'; back.alt = '';
     const layer = document.createElement('span'); layer.className = 'peek-logo';
     const logo = document.createElement('img'); logo.alt = '';
     layer.appendChild(logo);
-    const first = art.querySelector('img');
-    if (first && first.nextSibling) art.insertBefore(back, first.nextSibling); else art.appendChild(back);
-    art.appendChild(layer);
     const film = it.type === MOVIE;
     const name = it.type === EPISODE && it.parentName ? it.parentName : it.name;
     let urls = { logo: null, backdrop: null, details: null };
@@ -154,15 +172,23 @@ export function createHomePeek(o) {
       const d = id ? await tmdb.details(film ? tmdb.MOVIE : tmdb.TV, id) : null;
       if (d) urls = { logo: d.logo, backdrop: d.backdrop, details: d };
     } catch { /* no art: the poster stays */ }
+    await settled;
     if (my !== seq) return;
+    const first = art.querySelector('img');
+    if (first && first.nextSibling) art.insertBefore(back, first.nextSibling); else art.appendChild(back);
+    art.appendChild(layer);
     const put = (img, url, fade) => {
       if (!url) return;
-      img.onload = () => { if (my === seq) fade.classList.add('shown'); };
+      const show = () => { if (my === seq) fade.classList.add('shown'); };
+      // decoded off to the side first, so uncovering it doesn't hold anything up
+      img.onload = () => { if (typeof img.decode === 'function') img.decode().then(show, show); else show(); };
       img.src = url;
     };
     put(back, urls.backdrop, back);
     put(logo, urls.logo, layer);
     if (urls.details) showInfo(c, urls.details, !film);
+    else { const box = infoOf(c); if (box) { box.replaceChildren(); box.hidden = true; if (shownInfo === box) shownInfo = null; } } // not the last one's details
+    if (!urls.backdrop) c.classList.add('peek-plain'); // no wide picture: the poster fills the card
   }
 
   return {

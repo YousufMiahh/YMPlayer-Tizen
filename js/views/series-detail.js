@@ -135,7 +135,7 @@ export function seriesDetailView() {
     const list = eps();
     updatePillLabels();
     shelfEl.replaceChildren(...list.map((ep, i) => {
-      const c = card({ shape: 'landscape', ...episodeCard(ep, series) });
+      const c = card({ shape: 'landscape', item: { ...ep, parentName: ep.parentName || series.name }, ...episodeCard(ep, series) });
       c.dataset.ep = String(i);
       return c;
     }));

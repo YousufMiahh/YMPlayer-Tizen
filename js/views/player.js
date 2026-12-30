@@ -22,6 +22,7 @@ import { createSheet } from '../ui/sheet.js';
 import { createVList } from '../ui/vlist.js';
 import { createGlider } from '../ui/glider.js';
 import { rowCell } from '../ui/widgets.js';
+import * as pictures from '../pictures.js';
 import { createSeekBar } from '../ui/seekbar.js';
 import { createNextUpCard } from '../ui/nextup.js';
 import { createSubtitleOverlay, SUB_SIZE_NAMES } from '../ui/subtitles.js';
@@ -122,7 +123,7 @@ export function playerView() {
   // overlays
   let setBtn; let setLabel; let setOn = false; let setOk = false;
   let vod; let vodSub; let vodTitle; let bubble; let scrubRow; let scrubCard; let scrubTime; let vodBar; let timeLeft; let timeRight; let vodHint;
-  let center; let banner; let liveLogo; let liveNum; let liveName; let liveNow; let liveTime; let liveBar; let liveNext;
+  let center; let banner; let liveLogo; let logoOf = null; let liveNum; let liveName; let liveNow; let liveTime; let liveBar; let liveNext;
   let spinner; let errorEl; let statusEl; let nextCard; let subs; let skipBtn;
   let topEl; let topRow; let topLabel; let topInfo; let topTitle; let topSub; let epSheet;
   let topShown = []; let topFocus = -1; let topOk = false; let nextName = 'Next Episode';
@@ -238,8 +239,6 @@ export function playerView() {
     banner = el('div', 'pl-banner pl-fade'); banner.hidden = true;
     const logoBox = el('div', 'pl-logo-box');
     liveLogo = el('img', 'pl-logo'); liveLogo.alt = ''; liveLogo.hidden = true;
-    liveLogo.onerror = () => { liveLogo.hidden = true; };
-    liveLogo.onload = () => { liveLogo.hidden = false; };
     logoBox.appendChild(liveLogo);
     const col = el('div', 'pl-banner-col');
     const nameRow = el('div', 'pl-name-row');
@@ -289,12 +288,10 @@ export function playerView() {
       if (t) { t.textContent = trail; t.hidden = !trail; }
       return cell;
     }
-    const b = rowCell({ num: it.num == null || it.num === '' ? String(i + 1) : String(it.num), logo: it.icon || '', title: it.name || '', trail, active: playing });
+    const b = rowCell({ num: it.num == null || it.num === '' ? String(i + 1) : String(it.num), logo: it.icon || '', item: it, title: it.name || '', trail, active: playing });
     b.classList.add('channel');
     b.dataset.id = String(it.id);
     b.tabIndex = -1;
-    const img = b.querySelector('img');
-    if (img) img.onerror = () => img.remove();
     return b;
   }
 
@@ -488,7 +485,11 @@ export function playerView() {
     liveTime.textContent = '';
     liveNext.textContent = '';
     liveBar.el.style.visibility = 'hidden';
-    if (it.icon) { if (liveLogo.getAttribute('src') !== it.icon) { liveLogo.hidden = true; liveLogo.src = it.icon; } } else { liveLogo.hidden = true; liveLogo.removeAttribute('src'); }
+    if (logoOf !== it.id || liveLogo.hidden) {
+      logoOf = it.id;
+      liveLogo.hidden = true;
+      pictures.load(liveLogo, it.icon, it, { ok: () => { liveLogo.hidden = false; } });
+    }
     fade(banner, true);
     later('hideBanner', () => fade(banner, false), BANNER_MS);
     Promise.resolve(api.epg(it.id)).catch(() => []).then((r) => {

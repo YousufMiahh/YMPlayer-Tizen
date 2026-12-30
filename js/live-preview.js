@@ -46,6 +46,11 @@ export function holeClip(w, h, r, radius = 0) {
   return `polygon(${[p(0, 0), p(0, h), p(x0, h), p(x0, y0), p(x1, y0), p(x1, y1), p(x0, y1), p(x0, h), p(w, h), p(w, 0)].join(', ')})`;
 }
 
+// How previews are getting on (Settings › About › Previews): they fail quietly on screen.
+const count = { played: 0, failed: 0, last: '' };
+const problem = (why) => { count.failed++; count.last = why; };
+export const report = () => `${count.played} played, ${count.failed} failed${count.last ? `. Last problem: ${count.last}` : ''}`;
+
 /** How long a preview that was moved off keeps decoding, hidden, before AVPlay is closed. */
 export const CLOSE_AFTER_MS = 700;
 
@@ -227,7 +232,13 @@ export function createPreview(o) {
         const r = o.box.getBoundingClientRect();
         placeAv(r);
         if (el && realVideo()) el.hidden = false; // a desktop browser would draw a plugin placeholder
-        av.setListener({ onerror: () => { if (my === seq) api$.stop(); } });
+        const ended = (why) => {
+          if (my !== seq) return;
+          if (why) problem(why);
+          api$.stop();
+          if (o.over) o.over();
+        };
+        av.setListener({ onerror: (e) => ended(String((e && e.name) || e || 'the stream failed')), onstreamcompleted: () => ended(null) });
         av.setDisplayRect(Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height));
         try { av.setStreamingProperty('USER_AGENT', store.userAgent()); } catch { /* unsupported */ }
         // PlayerFactory.create(preview): show the picture after a short buffer (Android 0.3 s;
@@ -239,14 +250,17 @@ export function createPreview(o) {
           const go = () => {
             if (my !== seq) return;
             try { av.play(); } catch { api$.stop(); return; }
+            count.played++;
             ready(my);
           };
           if (startMs > 0) {
             try { av.seekTo(Math.floor(startMs), go, go); } catch { go(); }
           } else go();
-        }, () => { if (my === seq) api$.stop(); }); // an error stops the preview silently
-      } catch {
+        }, (e) => ended(String((e && e.name) || e || "couldn't open it"))); // an error just brings the artwork back
+      } catch (e) {
+        problem(String((e && e.name) || e));
         api$.stop();
+        if (o.over) o.over();
       }
     },
     /**

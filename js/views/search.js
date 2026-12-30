@@ -131,7 +131,7 @@ export function searchView() {
     sec.dataset.slot = String(slot);
     sec.appendChild(shelfTitle(heading(slot, list.length, max)));
     const cards = list.map((it, i) => {
-      const c = cardEl({ shape, image: it.icon || null, title: it.name || '' });
+      const c = cardEl({ shape, image: it.icon || null, item: it, title: it.name || '' });
       c.dataset.slot = String(slot); c.dataset.idx = String(i);
       return c;
     });
