@@ -54,8 +54,8 @@ export function createHomePeek(o) {
         logo: { style: {} },
         radius: 'css', // the card's own rounded corners
         holes: () => [document.getElementById('backdrop')],
-        enabled: () => store.homePreviews() === 1,
-        muted: () => true,
+        enabled: () => store.homePreviews() !== 0,
+        muted: () => store.homePreviews() !== 2,
       });
     }
     return preview;
@@ -108,7 +108,7 @@ export function createHomePeek(o) {
     // the details under a row stay while you move along it (the next card's replace them)
     if (shownInfo && infoOf(el) !== shownInfo) { shownInfo.hidden = true; shownInfo = null; }
     leave();
-    if (store.homePreviews() !== 1) return;
+    if (store.homePreviews() === 0) return;
     const it = peekable(el);
     if (!it) return;
     card = el;

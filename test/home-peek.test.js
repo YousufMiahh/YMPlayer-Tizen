@@ -77,6 +77,32 @@ describe('Home card previews', () => {
     expect(av.seekTo).toHaveBeenLastCalledWith(EPISODE_START_MS, expect.any(Function), expect.any(Function));
   });
 
+  it('On with sound: the TV is not muted, and moving off goes quiet at once', async () => {
+    const setMute = vi.fn();
+    globalThis.tizen = { tvaudiocontrol: { isMute: () => false, setMute } };
+    av.pause = vi.fn();
+    const show = async (p, id) => {
+      const c = makeCard({ type: 'movie', id, name: 'Heat' });
+      c.focus(); p.focus(c);
+      await vi.advanceTimersByTimeAsync(PLAY_AFTER_MS + 10);
+      return c;
+    };
+    const quiet = peekOf();
+    await show(quiet, '1');
+    expect(setMute).toHaveBeenCalledWith(true); // On (muted), the default
+    quiet.release();
+    setMute.mockClear(); av.pause.mockClear();
+    store.setHomePreviews(2);
+    const loud = peekOf();
+    await show(loud, '2');
+    expect(av.play).toHaveBeenCalledTimes(2);
+    expect(setMute).not.toHaveBeenCalledWith(true);
+    loud.leave();
+    expect(av.pause).toHaveBeenCalledTimes(1);
+    loud.release();
+    delete globalThis.tizen;
+  });
+
   it('channels are left alone, and Settings → Film & Series Previews turns it off', async () => {
     const p = peekOf();
     const ch = makeCard({ type: 'live', id: '9', name: 'BBC One' }, 'channel');

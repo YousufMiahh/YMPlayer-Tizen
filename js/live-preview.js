@@ -184,6 +184,7 @@ export function createPreview(o) {
     if (el) { el.hidden = true; placeAv(null); }
   }
   function closeLater() {
+    if (opened && !muted()) { try { getAvplay().pause(); } catch { /* not playing yet */ } } // no sound from a preview you've left
     if (opened) { opened = false; closing = true; placeAv({ left: 0, top: 0, width: 0, height: 0 }); } // no window onto it meanwhile
     if (!closing) { setMute(false); return; }
     clearTimeout(closeTimer);

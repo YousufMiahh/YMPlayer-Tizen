@@ -563,16 +563,16 @@ describe('Live TV info panel and preview', () => {
     await ok(); await wait(460);
     shim.calls = [];
     press(K.DOWN); // scrolling past: hidden at once, closed when you pause (before the next opens)
-    expect(shim.names()).toEqual([]);
+    expect(shim.names()).toEqual(['pause']); // quiet at once
     await wait(460);
-    expect(shim.names().slice(0, 2)).toEqual(['stop', 'close']);
-    expect(shim.names().slice(2)).toEqual(['open', 'setListener', 'setDisplayRect', 'setStreamingProperty', 'prepareAsync', 'play']);
-    expect(shim.calls[2].args[0]).toContain('/11.ts');
+    expect(shim.names().slice(0, 3)).toEqual(['pause', 'stop', 'close']);
+    expect(shim.names().slice(3)).toEqual(['open', 'setListener', 'setDisplayRect', 'setStreamingProperty', 'prepareAsync', 'play']);
+    expect(shim.calls[3].args[0]).toContain('/11.ts');
     shim.calls = [];
     press(K.LEFT); // back to the categories: hidden at once, closed a moment later
-    expect(shim.names()).toEqual([]);
+    expect(shim.names()).toEqual(['pause']); // quiet at once
     await wait(CLOSE_AFTER_MS + 10);
-    expect(shim.names()).toEqual(['stop', 'close']);
+    expect(shim.names()).toEqual(['pause', 'stop', 'close']);
   });
 
   it('the preview is closed before the full-screen player opens', async () => {

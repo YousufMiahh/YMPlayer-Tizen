@@ -193,9 +193,9 @@ export function settingsView() {
       store.setPreviewMode((store.previewMode() + 1) % PREVIEW.length);
       v.textContent = PREVIEW[store.previewMode()];
     });
-    row('home_previews', 'Film & Series Previews', onOff(store.homePreviews() === 1), (v) => {
-      store.setHomePreviews(store.homePreviews() === 1 ? 0 : 1);
-      v.textContent = onOff(store.homePreviews() === 1);
+    row('home_previews', 'Film & Series Previews', PREVIEW[store.homePreviews()], (v) => {
+      store.setHomePreviews((store.homePreviews() + 1) % PREVIEW.length);
+      v.textContent = PREVIEW[store.homePreviews()];
     });
 
     section(filterSettings.SECTION);

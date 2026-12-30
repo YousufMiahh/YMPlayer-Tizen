@@ -70,15 +70,15 @@ export function pagePreview(page) {
   const p = createPreview({
     box: page.el, logo: page.backdrop, radius: 0,
     holes: () => [document.getElementById('backdrop')],
-    enabled: () => store.homePreviews() === 1,
-    muted: () => true,
+    enabled: () => store.homePreviews() !== 0,
+    muted: () => store.homePreviews() !== 2,
   });
   let timer = null;
   return {
     /** After a moment, plays `item` from startMs (only when there's a point to carry on from). */
     schedule(item, startMs) {
       clearTimeout(timer); timer = null;
-      if (!item || !(startMs > 0) || store.homePreviews() !== 1) return;
+      if (!item || !(startMs > 0) || store.homePreviews() === 0) return;
       timer = setTimeout(() => { timer = null; page.el.classList.add('pv-on'); p.start(item, startMs); }, PREVIEW_AFTER_MS);
     },
     stop() {
