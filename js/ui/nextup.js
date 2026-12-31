@@ -2,6 +2,7 @@
 // button fills up like a timer (white sweep, 10 s, linear); when it's full the next episode
 // plays. The text is black over the fill and white over the rest. The countdown pauses while the
 // video is paused.
+import { unnamed } from '../episodes.js';
 import * as pictures from '../pictures.js';
 
 export const COUNTDOWN_MS = 10000;
@@ -59,7 +60,7 @@ export function createNextUpCard(parent) {
     /** What's next: "S1 E3  ·  Name" and its picture. */
     setNext(it) {
       const ep = it.type === 'episode';
-      el.querySelector('.nu-name').textContent = ep ? `${it.season > 0 ? `S${it.season} ` : ''}${it.num != null ? `E${it.num}  ·  ` : ''}${it.name || ''}` : it.name || '';
+      el.querySelector('.nu-name').textContent = ep ? `${it.season > 0 ? `S${it.season} ` : ''}${it.num == null ? it.name || '' : `E${it.num}${unnamed(it) ? '' : `  ·  ${it.name}`}`}` : it.name || '';
       pictures.load(el.querySelector('.nu-art img'), it.icon || it.parentIcon || null, it, { wide: true });
     },
     /** Shows the countdown from empty and starts it. */

@@ -1,6 +1,7 @@
 // The data side of the movie and series pages (MovieActivity.java, SeriesActivity.java):
 // get_vod_info / get_series_info parsing, the meta and credits lines, the button labels.
 // Pure functions over js/store.js, so the views stay thin and this is tested on its own.
+import { episodeTitle, listed } from './episodes.js';
 import * as store from './store.js';
 import { EPISODE } from './item.js';
 import { fmt, joinNonEmpty } from './home-rows.js';
@@ -147,7 +148,7 @@ export function parseSeasons(r, series) {
       const ep = {
         type: EPISODE, id,
         num: str(e, 'episode_num', String(i + 1)),
-        name: str(e, 'title', series.name),
+        name: episodeTitle(str(e, 'title', null), str(e, 'episode_num', String(i + 1)), series.name),
         ext: str(e, 'container_extension', 'mp4'),
         parentId: String(series.id), parentName: series.name, season,
       };
@@ -298,7 +299,7 @@ export function episodeCard(ep, series) {
   const watched = store.isWatched(ep);
   return {
     image: ep.icon || series.icon || null,
-    title: `${ep.num}.  ${ep.name}`,
+    title: listed(ep),
     sub: watched ? '✓ Watched' : pos > 0 && dur > 0 ? `${fmt(Math.max(0, dur - pos))} left` : (ep.duration || ''),
     progress: dur > 0 ? pos / dur : 0,
     watched,

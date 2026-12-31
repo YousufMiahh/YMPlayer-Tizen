@@ -141,7 +141,9 @@ html.light .hero-btn { background: rgba(0, 0, 0, 0.06); }
 html.preview-on .detail-page.pv-on { background: transparent; }
 
 /* With the seasons up, the big buttons and the plot make way for them */
-.series-page:not(.sp-hero) .dp-buttons, .series-page:not(.sp-hero) .dp-plot { display: none; }
+.series-page:not(.sp-hero) .dp-buttons { display: none; }
+/* what the episode you're on is about; the same height for all, so nothing jumps */
+.series-page:not(.sp-hero) .dp-plot { min-height: calc(3 * 1.35em); }
 
 /* The title's logo instead of its name (when TMDB has one). On a series it shrinks when the
    seasons come up (Episodes & More, or ▼ off the buttons), like the header on Netflix. */

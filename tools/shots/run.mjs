@@ -972,6 +972,13 @@ const SCREENS = {
       await press(page, 'ArrowDown', 1, 300); await press(page, 'ArrowRight', 1, 300); await wait(900);
     },
   },
+  'series-bare': { // a provider with no names, summaries or pictures: TMDB's
+    seed: true,
+    steps: async (page) => {
+      await openDetail(page, 'series', 8007); await wait(900);
+      await press(page, 'ArrowRight', 1, 300); await press(page, 'Enter', 1, 600); await press(page, 'ArrowRight', 1, 300); await wait(900);
+    },
+  },
   'series-episode': { // ▼ ▼ into the shelf, ▶ ×3: Episode 4 (in progress) focused, its label and plot
     seed: true,
     steps: async (page) => {
@@ -1053,6 +1060,7 @@ export async function shoot(names, { log = console.log } = {}) {
           const tv = u.pathname.includes('/tv');
           let body = { results: [] };
           if (u.pathname.includes('/search/')) body = { results: [{ id: 4242 }] };
+          else if (u.pathname.includes('/season/')) body = { overview: 'The season as a whole: old debts are called in, and the city changes hands.', episodes: Array.from({ length: 9 }, (_, i) => ({ episode_number: i + 1, name: i % 2 ? `Chapter ${'ABCDEFGHI'[i]}` : `Episode ${i + 1}`, overview: `What happens in number ${i + 1}, from The Movie Database: a stranger arrives with questions nobody wants to answer, and by nightfall everyone has picked a side.`, still_path: null })) };
           else if (u.searchParams.get('page') === '1') {
             body = { results: (tv ? fx.series.slice(14, 26) : fx.movies.slice(84, 100)).map((x) => (tv ? { name: x.name } : { title: x.name })) };
           }

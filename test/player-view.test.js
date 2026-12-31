@@ -953,18 +953,19 @@ describe('The buttons under the bar', () => {
     press(KEY.DOWN);
     expect(visible('.pl-vod')).toBe(true);
     expect(names()).toEqual(['Audio & Subtitles', 'Play From Beginning', '−5', '', '+10', 'Episodes', 'Next Episode  ▸']);
-    expect(on()).toBe('Audio & Subtitles');
-    press(KEY.RIGHT);
+    expect(on()).toBe('Play');
+    press(KEY.LEFT, 2);
     expect(on()).toBe('Play From Beginning');
     press(KEY.ENTER); up(KEY.ENTER);
     expect(shim.calls.filter((c) => c.name === 'seekTo').at(-1)).toEqual({ name: 'seekTo', args: [0] });
     expect(on()).toBe(null);
   });
 
-  it('OK on the first opens Subtitles & Audio; ▲ goes along the bar and ▼ back to the buttons; Back leaves them', () => {
+  it('▼ lands on Play; OK on the first opens Subtitles & Audio; ▲ goes along the bar and ▼ back to the buttons; Back leaves them', () => {
     vod(EPS, 0, D);
     shim.tick(600000);
-    press(KEY.DOWN);
+    press(KEY.DOWN); press(KEY.LEFT, 5);
+    expect(on()).toBe('Audio & Subtitles');
     press(KEY.ENTER); up(KEY.ENTER);
     expect(visible('.pl-tracks')).toBe(true);
     press(KEY.BACK);
@@ -972,7 +973,7 @@ describe('The buttons under the bar', () => {
     expect(view()._state().scrubbing).toBe(true);
     press(KEY.DOWN);
     expect(view()._state().scrubbing).toBe(false);
-    expect(on()).toBe('Audio & Subtitles');
+    expect(on()).toBe('Play');
     press(KEY.BACK);
     expect(on()).toBe(null);
     expect(router.current().name).toBe('player-vod');
@@ -981,7 +982,7 @@ describe('The buttons under the bar', () => {
   it('the middle ones keep you there: back 5, pause, forward 10', () => {
     vod(EPS, 0, D);
     shim.tick(600000);
-    press(KEY.DOWN); press(KEY.RIGHT, 3);
+    press(KEY.DOWN);
     expect(on()).toBe('Play');
     press(KEY.ENTER); up(KEY.ENTER);
     expect(shim.calls.some((c) => c.name === 'pause')).toBe(true);
@@ -1011,7 +1012,7 @@ describe('The buttons under the bar', () => {
     await flush(); await flush();
     shim.tick(60000);
     press(KEY.DOWN);
-    press(KEY.RIGHT, 5);
+    press(KEY.RIGHT, 2);
     expect(on()).toBe('Episodes');
     press(KEY.ENTER);
     await flush(); await flush();

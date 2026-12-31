@@ -114,6 +114,7 @@ export function showDialog(o = {}) {
     });
   };
   paintChecks();
+  if (vertical) { scrim.classList.add('side'); box.classList.toggle('wide', !!checks); } // options: at the right, like the player's panels
   const btns = [['neutral', o.neutral], ['negative', o.negative], ['positive', o.positive]].filter(([, l]) => l);
   if (btns.length) {
     const bar = document.createElement('div');

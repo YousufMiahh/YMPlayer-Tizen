@@ -165,6 +165,27 @@ export async function art(kind, id) {
   return d ? { logo: d.logo, backdrop: d.backdrop } : { logo: null, backdrop: null };
 }
 
+/**
+ * A season from TMDB: {overview, episodes: {5: {name, overview, still}}}. No episodes if TMDB
+ * hasn't got it; null if it can't be reached. Kept for three days.
+ */
+export async function season(id, n) {
+  if (id == null || id === '' || !(n >= 0)) return { overview: '', episodes: {} };
+  const ck = `${CACHE_PREFIX}season:${id}:${n}`;
+  try { const w = JSON.parse(ls().getItem(ck)); if (w && Date.now() - w.at < 3 * 86400000) return w.d; } catch { /* not saved */ }
+  let r;
+  try { r = await get(`/tv/${encodeURIComponent(id)}/season/${n}`); } catch (e) {
+    if (!/HTTP 404/.test(e && e.message)) return null;
+    r = {}; // no such season there
+  }
+  const d = { overview: (r.overview || '').trim(), episodes: {} };
+  for (const e of Array.isArray(r.episodes) ? r.episodes : []) {
+    if (e && e.episode_number > 0) d.episodes[e.episode_number] = { name: (e.name || '').trim(), overview: (e.overview || '').trim(), still: e.still_path ? `https://image.tmdb.org/t/p/w780${e.still_path}` : null };
+  }
+  try { ls().setItem(ck, JSON.stringify({ at: Date.now(), d })); } catch { /* storage full */ }
+  return d;
+}
+
 const DETAILS = new Map();
 
 /**

@@ -23,6 +23,8 @@ import {
   startSeason, episodeCard, favLabel,
 } from '../detail.js';
 import { renderButtons, askAudioSubtitles, pagePreview, titleLogo } from '../ui/hero.js';
+import { heading, unnamed, fillEpisodes } from '../episodes.js';
+import * as tmdb from '../tmdb.js';
 import { showItemMenu } from '../item-menu.js';
 import * as newEps from '../new-episodes.js';
 import { LONG_PRESS_MS } from '../ui/theme.js';
@@ -46,6 +48,7 @@ export function seriesDetailView() {
   let onActivate; let onClick; let onFocusIn; let onKeyUp;
   let hold = null; // OK held on an episode card: { card, timer, held }
   let hero = null; let preview = null;
+  const seasonPlots = new Map(); const asked = new Set();
   const rowsShown = () => !!(params && params.rows);
   const allButtons = () => [...buttonsEl.querySelectorAll('button')];
 
@@ -63,6 +66,8 @@ export function seriesDetailView() {
     spec.push({ action: 'fav', label: favLabel(series) });
     const list = renderButtons(buttonsEl, spec, (b) => pillButton(b.label, { action: b.action }));
     if (hero.target && !rowsShown()) showEpisode(hero.target, hero.name);
+    const of = hero.target && seasons.find((s) => s.episodes.includes(hero.target));
+    if (of) fillSeason(of.season);
     const a = document.activeElement;
     if (at >= 0 && list[at]) list[at].focus();
     else if (!a || a === document.body || !root.contains(a)) list[0].focus();
@@ -98,10 +103,43 @@ export function seriesDetailView() {
   }
 
   function showEpisode(ep, heroName) {
-    epLabelEl.textContent = heroName ? `${heroName}   ${ep.name}` : `Episode ${ep.num}  ·  ${ep.name}`;
+    epLabelEl.textContent = !heroName ? heading(ep) : unnamed(ep) ? heroName : `${heroName}   ${ep.name}`;
     epLabelEl.hidden = false;
-    plotEl.textContent = ep.plot != null ? ep.plot : (series.plot || '');
+    plotEl.textContent = ep.plot || (heroName ? series.plot || '' : '');
     params.shownEpisode = ep.id;
+  }
+
+  /** On a season: how many episodes, and what it's about. */
+  function seasonAbout() {
+    const n = eps().length;
+    epLabelEl.textContent = `${active === 0 ? 'Specials' : `Season ${active}`}  ·  ${n} ${n === 1 ? 'episode' : 'episodes'}`;
+    epLabelEl.hidden = false;
+    plotEl.textContent = seasonPlots.get(active) || series.plot || '';
+  }
+
+  /** Many providers send no episode summaries (or names, or pictures): those come from TMDB. */
+  async function fillSeason(n) {
+    const s = seasons.find((x) => x.season === n);
+    if (!s || asked.has(n)) return;
+    asked.add(n);
+    const mine = seq; const known = (s.episodes[0] && s.episodes[0].tmdb) || series.tmdb;
+    let got = null;
+    try { got = await tmdb.season(await tmdb.findId('tv', series.name, known), n); } catch { /* as if it couldn't be reached */ }
+    if (!root || mine !== seq) return;
+    if (!got) { asked.delete(n); return; } // next time you come to it
+    if (got.overview) seasonPlots.set(n, got.overview);
+    const any = fillEpisodes(s.episodes, got);
+    const a = document.activeElement;
+    if (n === active && a && pillsEl.contains(a)) seasonAbout();
+    if (!any) return;
+    if (n === active) {
+      const at = a && shelfEl.contains(a) ? Number(a.dataset.ep) : -1;
+      const left = shelfEl.parentElement.scrollLeft;
+      buildEpisodes();
+      shelfEl.parentElement.scrollLeft = left;
+      if (at >= 0 && shelfEl.children[at]) shelfEl.children[at].focus({ preventScroll: true });
+    }
+    if (!rowsShown() && hero && hero.target && s.episodes.includes(hero.target)) buildButtons();
   }
 
   function updatePillLabels() {
@@ -149,6 +187,7 @@ export function seriesDetailView() {
     params.season = key;
     for (const p of pillsEl.children) p.classList.toggle('on', Number(p.dataset.season) === key);
     buildEpisodes();
+    fillSeason(key);
   }
 
   function playEpisode(ep) {
@@ -177,6 +216,7 @@ export function seriesDetailView() {
     if (!series.icon && info.cover) series.icon = info.cover;
     trailer = info.trailer;
     seasons = parseSeasons(r, series);
+    asked.clear();
     pillsEl.replaceChildren();
     if (!seasons.length) { metaEl.textContent = NO_EPISODES; return; }
     pillsEl.replaceChildren(...seasons.map((s) => {
@@ -260,6 +300,7 @@ export function seriesDetailView() {
         if (!t || !t.dataset) return;
         if (t.dataset.season !== undefined && pillsEl.contains(t)) {
           showSeason(Number(t.dataset.season));
+          seasonAbout();
           bringIntoView(t, pillsEl.parentElement, false, true);
         } else if (t.dataset.ep !== undefined && shelfEl.contains(t)) {
           const ep = eps()[Number(t.dataset.ep)];

@@ -134,7 +134,7 @@ describe('meta, credits and labels (pure)', () => {
     expect(s[1].episodes[0]).toMatchObject({ type: 'episode', num: '2', name: 'Ep 1002', ext: 'mp4', parentId: '7', parentName: 'Dark', parentIcon: 'http://x/dark.jpg', duration: '52 min', plot: 'Plot 1002', icon: 'http://x/1002.jpg' });
     const odd = D.parseSeasons({ episodes: [[{ id: 1 }, { id: '' }, { id: 3, season: '5', title: 'T', container_extension: 'mkv', info: { duration: '45:10' } }], { id: 9 }] }, SERIES);
     expect(odd.map((x) => [x.season, x.episodes.map((e) => `${e.id}/${e.num}/${e.name}/${e.ext}/${e.duration || ''}`)])).toEqual([
-      [0, ['9/1/Dark/mp4/']], [1, ['1/1/Dark/mp4/']], [5, ['3/3/T/mkv/45:10']],
+      [0, ['9/1/Episode 1/mp4/']], [1, ['1/1/Episode 1/mp4/']], [5, ['3/3/T/mkv/45:10']],
     ]);
   });
 

@@ -29,6 +29,7 @@ export function fromWire(o) {
   for (const [k, v] of Object.entries(o || {})) if (v !== undefined && v !== null && v !== '') it[LOCAL[k] || k] = v;
   if (it.id !== undefined) it.id = String(it.id);
   if (it.season !== undefined) it.season = Number(it.season);
+  if (it.num === undefined && it.ep !== undefined) it.num = String(it.ep); // how the Mac app used to send an episode's number
   return it;
 }
 

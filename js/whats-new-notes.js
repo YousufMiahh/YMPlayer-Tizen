@@ -1,11 +1,8 @@
 // What changed in this version: the What's New pop-up and the GitHub release notes.
 // Keep it to what fits the pop-up without scrolling: seven short lines.
 export const NOTES = `
-- A new look throughout, with the colours of what you're on behind it.
-- New Episode: a badge on your series when one arrives, and it joins Continue Watching if you're caught up.
-- Home: the card you move to slides to the front of its row, with its details underneath.
-- Search: results as you type, much quicker, and a bigger keyboard with Clear.
-- Player: press ▼ for the buttons (subtitles, episodes, next), ▲ to move along the bar.
-- Settings: sections down the left.
-- More films and series get their pictures and descriptions.
+- Hold OK: a panel at the side, in the same style as the player.
+- Episodes say what they're about, with their own names and pictures, even when your provider doesn't send them.
+- In the player, ▼ goes straight to Play / Pause.
+- Episodes you started on the Mac show their number again.
 `;

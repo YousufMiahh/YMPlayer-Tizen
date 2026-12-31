@@ -16,6 +16,7 @@ import { LIVE, EPISODE, SERIES, key } from '../item.js';
 import * as tmdb from '../tmdb.js';
 import * as intros from '../intros.js';
 import { followingEpisodes } from '../detail.js';
+import { listed, playingTitle } from '../episodes.js';
 import { u, HOLD_OK, LONG_PRESS_MS } from '../ui/theme.js';
 import { toast } from '../ui/toast.js';
 import { createSheet } from '../ui/sheet.js';
@@ -316,10 +317,10 @@ export function playerView() {
       fade(banner, false);
       vodTitle.textContent = it.name || '';
       const ep = it.type === EPISODE;
-      vodSub.textContent = ep ? joinNonEmpty(it.parentName, `Episode ${it.num}`) : '';
+      vodSub.textContent = ep ? joinNonEmpty(it.parentName, it.num == null ? '' : `Episode ${it.num}`) : '';
       vodSub.hidden = !ep;
       topTitle.textContent = ep ? (it.parentName || it.name || '') : (it.name || '');
-      topSub.textContent = ep ? `${it.season >= 0 ? `S${it.season}: ` : ''}E${it.num} “${it.name || ''}”` : '';
+      topSub.textContent = ep ? playingTitle(it) : '';
       topSub.hidden = !ep;
       refreshTop();
       showOverlay(true);
@@ -577,9 +578,9 @@ export function playerView() {
     [...topRow.querySelectorAll('.pl-btn')].forEach((b, i) => b.classList.toggle('on', i === topFocus));
   }
 
-  /** ▼ while playing: the controls come up with the first button chosen. */
+  /** ▼ while playing: the controls come up, on Play / Pause. */
   function focusButtons() {
-    topFocus = 0; paintTop();
+    topFocus = Math.max(0, topShown.indexOf(TOP_PLAY)); paintTop();
     vodHint.textContent = BUTTONS_HINT;
     showOverlay(true);
   }
@@ -627,7 +628,7 @@ export function playerView() {
         r.tabIndex = -1;
         const pos = store.position(ep); const dur = store.duration(ep);
         const sub = playing ? 'Now playing' : store.isWatched(ep) ? '✓ Watched' : pos > 0 && dur > 0 ? `${fmt(Math.max(0, dur - pos))} left` : (ep.duration || '');
-        r.append(el('span', 'tp-label', `${ep.num != null ? `${ep.num}.  ` : ''}${ep.name || ''}`), el('span', 'ep-sub', sub));
+        r.append(el('span', 'tp-label', listed(ep)), el('span', 'ep-sub', sub));
         if (playing) r.classList.add('playing');
         r.addEventListener('click', () => {
           hidePanels();
@@ -881,6 +882,13 @@ export function playerView() {
       if (!all || !alive || current() !== cur) return;
       const at = all.findIndex((e) => String(e.id) === String(cur.id));
       if (at < 0) return;
+      if (cur.num == null) { // … or its number
+        cur.num = all[at].num;
+        if (cur.season === undefined) cur.season = all[at].season;
+        store.addHistory(cur);
+        topSub.textContent = playingTitle(cur);
+        loadSegments();
+      }
       // An episode saved by an older version doesn't know its season or the series' TMDB id.
       if (cur.season === undefined && all[at].season !== undefined) {
         cur.season = all[at].season;
