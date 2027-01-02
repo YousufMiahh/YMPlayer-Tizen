@@ -3,7 +3,8 @@
 // name. A picture server that keeps failing isn't waited for. Pictures on TMDB's own server are
 // asked for at the size they're shown, not full size: less to download and far less to decode.
 import * as tmdb from './tmdb.js';
-import { LIVE, MOVIE, SERIES, EPISODE } from './item.js';
+import * as saved from './saved-pictures.js';
+import { LIVE, MOVIE, SERIES, EPISODE, key } from './item.js';
 
 /** The collection as it was when assets/channel_logos.txt was made from it, so the names always match. */
 const LOGOS = 'https://raw.githubusercontent.com/tv-logo/tv-logos/d32e347bb7c4c640dceec23957802ad9182f58a6/countries/';
@@ -121,7 +122,50 @@ export async function backup(it, wide) {
 export function prefetch(url, wide = false) {
   if (!url || down(url)) return;
   const src = sized(url, wide);
+  if (saved.has(src)) { saved.get(src); return; }
   const img = new Image(); img.decoding = 'async'; img.src = src;
+}
+
+// ------------------------------------------------------------ the ones kept on the TV (js/saved-pictures.js)
+
+/** What a stand-in is remembered by: the address that wouldn't load, or the item where there isn't one. */
+const standsFor = (url, it) => url || (it ? `${key(it)}|${it.name}` : '');
+
+/** Where a card's picture is fetched from: its own, or the one that stood in for it last time. */
+export function addressOf(url, it, wide = false) {
+  const own = url ? sized(url, wide) : null;
+  return own && saved.has(own) ? own : saved.insteadOf(standsFor(url, it)) || own;
+}
+
+/** A picture's bytes: the ones kept here if there are any (nothing is downloaded twice), else from its server. */
+export async function bytes(url) {
+  for (const a of [sized(url), sized(url, true)]) { const b = saved.has(a) ? await saved.bytes(a) : null; if (b) return b; }
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.blob();
+}
+
+/** `src` into img, from what's kept if it can be: at once if it's ready, or there's nothing to wait for. */
+function show(img, src, keep, mine, failed) {
+  const straight = () => { img.onerror = failed; img.src = src; };
+  const use = (a) => {
+    if (!mine()) return;
+    if (!a) { if (saved.missing(src)) failed(); else straight(); return; }
+    img.onerror = () => { saved.forget(src); straight(); }; // it can't be read after all
+    if (saved.decoded(src)) img.decoding = 'sync'; // in the very next frame (decoded already: nothing to wait for)
+    img.src = a;
+  };
+  const a = saved.at(src);
+  if (a) use(a); else if (saved.worth(src, keep)) saved.get(src, { keep }).then(use); else straight();
+}
+
+/** A wide picture or a title's logo, kept on the TV too. @returns whether it's in img, decoded, and can be shown */
+export function ready(img, url) {
+  if (!url) return Promise.resolve(false);
+  return new Promise((done) => {
+    img.onload = () => { const ok = () => done(true); if (typeof img.decode === 'function') img.decode().then(ok, ok); else ok(); };
+    show(img, url, true, () => true, () => done(false));
+  });
 }
 
 // ------------------------------------------------------------ into an <img>
@@ -173,24 +217,23 @@ export function createFeed() {
 /**
  * Shows the picture for `it` in `img`: `url`, else a backup; tried again a few times while the
  * image is still on screen. o.wide: a landscape card. o.ok / o.none: it's showing / nothing was found.
- * o.over: no longer being fetched, whichever way it ended.
+ * o.over: no longer being fetched, whichever way it ended. o.keep: one of Home's, to be kept on the TV.
  */
 export function load(img, url, it, o = {}) {
   over(img);
   const token = {}; img._pic = token; img._over = o.over || null;
   const mine = () => img._pic === token;
   const attempt = (src) => new Promise((done) => {
-    let slow = null;
+    let slow = null; let ended = false;
     const end = (ok, why) => {
-      clearTimeout(slow); img.onload = null; img.onerror = null;
+      ended = true; clearTimeout(slow); img.onload = null; img.onerror = null;
       if (!mine()) { done(null); return; }
       if (ok) { stats.loaded++; } else { stats.failed++; stats.last = `${host(src)}: ${why}`; }
       done(ok);
     };
     img.onload = () => end(true);
-    img.onerror = () => end(false, "couldn't load the picture");
     slow = setTimeout(() => { if (mine()) end(false, 'no answer'); }, SLOW_MS);
-    img.src = src;
+    show(img, src, !!o.keep, () => mine() && !ended, () => end(false, "couldn't load the picture"));
   });
   const other = async (waited) => {
     let b = null;
@@ -199,13 +242,15 @@ export function load(img, url, it, o = {}) {
     try { b = await backup(it, !!o.wide); } catch { b = null; }
     if (!b || !mine()) return false;
     const ok = await attempt(b);
-    if (ok) stats.backups++;
+    if (ok) { stats.backups++; if (o.keep) saved.standIn(standsFor(url, it), b); }
     return ok;
   };
-  const own = async () => { const ok = await attempt(sized(url, !!o.wide)); if (ok !== null) answered(url, ok); return ok; };
+  const own = async () => { const src = sized(url, !!o.wide); const here = saved.has(src); const ok = await attempt(src); if (ok !== null && !here) answered(url, ok); return ok; };
   const go = async (n) => {
-    const isDown = !!url && down(url);
-    let ok = url && !isDown ? await own() : false;
+    const isDown = !!url && down(url) && !saved.has(sized(url, !!o.wide));
+    const last = n ? null : saved.insteadOf(standsFor(url, it)); // what it came to last time
+    let ok = last && addressOf(url, it, !!o.wide) === last ? await attempt(last) : false;
+    if (ok === false && mine() && url && !isDown) ok = await own();
     if (ok === false && mine()) ok = await other(!!url && !isDown);
     if (ok === false && mine() && isDown) ok = await own(); // no backup for this one: ask the provider after all
     if (!mine() || ok === null) return;

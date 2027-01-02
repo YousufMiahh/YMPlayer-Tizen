@@ -5,6 +5,7 @@
 // replaces itself (it is not on the back stack). Back is ignored while it shows.
 import * as store from '../store.js';
 import * as repo from '../repo.js';
+import * as savedHome from '../saved-home.js';
 import { router } from '../router.js';
 import * as backdrop from '../ui/backdrop.js';
 import { playIntro, TOTAL_MS } from '../ui/name-intro.js';
@@ -47,6 +48,8 @@ export function splashView(opts = {}) {
         el.classList.add('go');
         stopIntro = playIntro(el);
 
+        for (const w of [400, 500, 600]) document.fonts?.load?.(`${w} 20px Inter`).catch(() => {}); // Home is full of words from its first frame
+        savedHome.prepare(() => !left).catch(() => {}); // Home as it was last time; whatever isn't ready by then isn't waited for
         if (store.hasAccount() && opts.warmUp) {
           Promise.resolve().then(opts.warmUp).catch(() => {}).then(() => {
             libraryReady = true;

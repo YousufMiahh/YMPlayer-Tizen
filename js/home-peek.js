@@ -8,6 +8,7 @@ import { MOVIE, SERIES, EPISODE, key } from './item.js';
 import { followingEpisodes } from './detail.js';
 import { createPreview } from './live-preview.js';
 import * as tmdb from './tmdb.js';
+import * as pictures from './pictures.js';
 import * as newEps from './new-episodes.js';
 import { newBadge } from './ui/widgets.js';
 import { drop, canAnimate } from './ui/mover.js';
@@ -28,16 +29,6 @@ export const EPISODE_START_MS = 3 * 60000;
 
 const wides = new Map(); // item -> its wide picture and logo, the last used at the end
 
-/** Fetched and decoded off to the side. @returns whether it can be shown */
-function picture(img, url) {
-  if (!url) return Promise.resolve(false);
-  return new Promise((done) => {
-    img.onload = () => { const ok = () => done(true); if (typeof img.decode === 'function') img.decode().then(ok, ok); else ok(); };
-    img.onerror = () => done(false);
-    img.src = url;
-  });
-}
-
 /**
  * An item's wide picture and logo, asked for now if they haven't been:
  * {back, layer (the logo), about, backDone, logoDone (promises: here and decoded), info (what about gave, once known)}.
@@ -55,8 +46,8 @@ function wideOf(it, ahead = false) {
   layer.appendChild(logo);
   w = { back, layer, info: null, known: false };
   w.about = tmdb.about(it, { ahead }).catch(() => null).then((d) => { w.info = d; w.known = true; return d; });
-  w.backDone = w.about.then((d) => picture(back, d && d.backdrop)).then((ok) => { w.backOk = ok; return ok; });
-  w.logoDone = w.about.then((d) => picture(logo, d && d.logo)).then((ok) => { w.logoOk = ok; return ok; });
+  w.backDone = w.about.then((d) => pictures.ready(back, d && d.backdrop)).then((ok) => { w.backOk = ok; return ok; });
+  w.logoDone = w.about.then((d) => pictures.ready(logo, d && d.logo)).then((ok) => { w.logoOk = ok; return ok; });
   w.done = Promise.all([w.about, w.backDone, w.logoDone]).then(([d, b, l]) => { // something didn't come: asked for again next time
     if ((!d || (d.backdrop && !b) || (d.logo && !l)) && wides.get(k) === w) wides.delete(k);
   });
@@ -64,6 +55,8 @@ function wideOf(it, ahead = false) {
   if (wides.size > WIDE_MAX) wides.delete(wides.keys().next().value);
   return w;
 }
+/** Gets an item's wide picture, logo and details ready before Home opens (js/saved-home.js). @returns a promise: all here, and decoded */
+export const widen = (it) => wideOf(it, true).done;
 /** Tests. */
 export function _resetWides() { wides.clear(); }
 

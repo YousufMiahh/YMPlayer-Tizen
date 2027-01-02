@@ -46,11 +46,25 @@ else {
   await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 80, maxWidth: 960, maxHeight: 540, everyNthFrame: 1 });
 }
 counting = true;
+if (process.env.PROF) { await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 500 }); await cdp.send('Profiler.start'); }
 await page.reload({ waitUntil: 'commit' });
 await page.waitForFunction('window.__home', null, { timeout: 30000 });
 const origin = await page.evaluate('performance.timeOrigin + window.__put');
 await wait(rate > 1 ? 8000 : 3500);
 const r = await page.evaluate(() => ({ put: __put, home: __home, long: __long, seen: __seen }));
+if (process.env.PROF) { // what ran in each of the holds
+  const { profile: p } = await cdp.send('Profiler.stop'); const by = new Map(p.nodes.map((n) => [n.id, n])); for (const n of p.nodes) for (const c of n.children || []) by.get(c).up = n;
+  const t0 = p.startTime / 1000 - (await cdp.send('Performance.enable').then(() => cdp.send('Performance.getMetrics'))).metrics.find((m) => m.name === 'NavigationStart').value * 1000;
+  for (const [at, ms] of r.long) {
+    const sum = new Map(); let t = t0;
+    p.samples.forEach((id, i) => {
+      t += p.timeDeltas[i] / 1000; if (t < at || t > at + ms) return;
+      const seen = new Set();
+      for (let n = by.get(id); n; n = n.up) { const k = `${n.callFrame.functionName || '?'} ${n.callFrame.url.split('/').pop()}:${n.callFrame.lineNumber + 1}`; if (!seen.has(k)) { seen.add(k); sum.set(k, (sum.get(k) || 0) + p.timeDeltas[i] / 1000); } }
+    });
+    console.log(`  ${at} ms, for ${ms}: ${[...sum].sort((a, b) => b[1] - a[1]).slice(1, 16).map(([k, v]) => `${k} ${Math.round(v)}`).join(', ')}`);
+  }
+}
 if (rate === 1) {
   await cdp.send('Page.stopScreencast');
   writeFileSync(`${out}/home.txt`, String(Math.round(origin)));

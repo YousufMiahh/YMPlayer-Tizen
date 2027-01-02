@@ -129,15 +129,29 @@ export function saveAccount(acc) {
 
 function isAccountData(k) {
   return /^(fav_|favcat_|pos_|dur_|hist_|lib_time|hide_tags|hide_cat_|show_cat_|catname_|pic_|sync_|rec_block)/.test(k)
-    || k === 'watched' || k === 'queue' || k === 'upnext' || k === 'neweps';
+    || k === 'watched' || k === 'queue' || k === 'upnext' || k === 'neweps' || k === HOME_TOKEN;
 }
 
 let removed = 0;
 /** Goes up each time an account is removed (a sync that was running for it must stop there). */
 export const removals = () => removed;
+let onRemoved = null;
+/** fn(login, none): an account has just been removed (none: it was the last). */
+export function onRemove(fn) { onRemoved = fn; }
+/** Which login is in use: '' for none. */
+export const login = (a = current()) => (a ? `${a.id}|${a.server}|${a.user}` : '');
+
+const HOME_TOKEN = 'homesaved';
+/** What Home saved for this account (js/saved-home.js) counts only with this, which is removed with the account. Not synced. */
+export function homeToken(make = false) {
+  const k = ns() + HOME_TOKEN; let t = ls().getItem(k);
+  if (!t && make) { t = `${Date.now()}.${Math.floor(Math.random() * 1e9)}`; try { ls().setItem(k, t); } catch { return null; } }
+  return t;
+}
 
 export function removeAccount(id) {
   removed++;
+  const was = accounts().find((a) => a.id === id);
   const wasCurrent = current()?.id === id;
   const l = accounts().filter((a) => a.id !== id);
   writeAccounts(l);
@@ -148,6 +162,7 @@ export function removeAccount(id) {
     if (prefix !== null ? k.startsWith(prefix) : isAccountData(k)) ls().removeItem(k);
   }
   if (wasCurrent) setStr('current', l.length ? l[0].id : '');
+  if (was && onRemoved) onRemoved(login(was), !l.length);
 }
 
 /** Key prefix for the current account ("" for the first account). */
