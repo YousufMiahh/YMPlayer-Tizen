@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from 'vitest';
-import { fit, createMover, slideFrom, offsetNow, curtain, opened } from '../js/ui/mover.js';
+import { fit, createMover, slideFrom, offsetNow } from '../js/ui/mover.js';
 
 const box = (size) => { const e = document.createElement('div'); Object.defineProperty(e, 'offsetHeight', { value: size }); Object.defineProperty(e, 'offsetWidth', { value: size }); return e; };
 describe('mover', () => {
@@ -40,20 +40,5 @@ describe('mover', () => {
     expect(m.pos).toBe(250); expect(made[2].frames[0].transform).toBe('translate3d(-50px,0,0)');
     const c = el(); slideFrom(c, 80); clock.at = 0.25; expect(offsetNow(c)).toBe(60);
     expect(read).not.toHaveBeenCalled(); read.mockRestore();
-  });
-  it('a card is uncovered from the width it shows now, and only laid out again once it has closed', () => {
-    const { clock, made, el } = moving(); const c = el(); const done = vi.fn();
-    const p = { frame: el(), art: el(), pic: el(), edges: [el()], wide: 500, extra: 300, done };
-    curtain(c, 0, 1, p);
-    expect(made.map((a) => a.frames[0].transform)).toEqual(['translate3d(-300px,0,0)', 'translate3d(300px,0,0)', 'translate3d(-300px,0,0)', 'scale(0.4)']);
-    expect(made[3].frames[1].transform).toBe('scale(1)');
-    clock.at = 0.5; expect(opened(c, 1)).toBe(0.5);
-    curtain(c, opened(c, 1), 0, p); // back before it was open
-    expect(made[0].cancelled).toBe(true); expect(made[4].frames[0].transform).toBe('translate3d(-150px,0,0)');
-    expect(done).not.toHaveBeenCalled();
-    made[4].onfinish(); expect(done).toHaveBeenCalledTimes(1); expect(opened(c, 0)).toBe(0);
-  });
-  it('where nothing can animate, the card is simply there', () => {
-    const done = vi.fn(); curtain(document.createElement('div'), 0, 1, { done }); expect(done).toHaveBeenCalled();
   });
 });

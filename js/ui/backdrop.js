@@ -4,6 +4,7 @@
 //
 // Each new colour is a layer of its own that fades in over the last (the graphics chip does that, not
 // a repaint of 1920x1080 every frame). What's on the screen is never repainted: that is a flash.
+import { bytes } from '../pictures.js';
 import { colors, isDark, accelDecel } from './theme.js';
 
 /** Resting colours per section (Ambient.java:21-22). Keys are the Tizen route names. */
@@ -126,9 +127,7 @@ function remember(url, c) {
  * 12x12 and read the pixels. Rejects on any failure.
  */
 async function sampleUrl(url) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const blob = await res.blob();
+  const blob = await bytes(url);
   const small = (pic) => {
     const cv = document.createElement('canvas');
     cv.width = 12; cv.height = 12;

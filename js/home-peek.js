@@ -8,6 +8,7 @@ import { MOVIE, SERIES, EPISODE, key } from './item.js';
 import { followingEpisodes } from './detail.js';
 import { createPreview } from './live-preview.js';
 import * as tmdb from './tmdb.js';
+import * as pictures from './pictures.js';
 import * as newEps from './new-episodes.js';
 import { newBadge } from './ui/widgets.js';
 import { createBigCard } from './ui/big-card.js';
@@ -28,16 +29,6 @@ export const EPISODE_START_MS = 3 * 60000;
 
 const wides = new Map(); // item -> its wide picture and logo, the last used at the end
 
-/** Fetched and decoded off to the side. @returns whether it can be shown */
-function picture(img, url) {
-  if (!url) return Promise.resolve(false);
-  return new Promise((done) => {
-    img.onload = () => { const ok = () => done(true); if (typeof img.decode === 'function') img.decode().then(ok, ok); else ok(); };
-    img.onerror = () => done(false);
-    img.src = url;
-  });
-}
-
 const wideKey = (it) => `${key(it)}|${it.name}`; // the name too: another account's ids mean other titles
 /** What there is of an item's wide picture already (undefined: it hasn't been asked for). */
 const wideNow = (it) => wides.get(wideKey(it));
@@ -54,8 +45,8 @@ function wideOf(it, ahead = false) {
   }
   w = { back: document.createElement('img'), logo: document.createElement('img'), info: null, known: false };
   w.about = tmdb.about(it, { ahead }).catch(() => null).then((d) => { w.info = d; w.known = true; return d; });
-  w.backDone = w.about.then((d) => picture(w.back, d && d.backdrop)).then((ok) => { w.backOk = ok; return ok; });
-  w.logoDone = w.about.then((d) => picture(w.logo, d && d.logo)).then((ok) => { w.logoOk = ok; return ok; });
+  w.backDone = w.about.then((d) => pictures.ready(w.back, d && d.backdrop)).then((ok) => { w.backOk = ok; return ok; });
+  w.logoDone = w.about.then((d) => pictures.ready(w.logo, d && d.logo)).then((ok) => { w.logoOk = ok; return ok; });
   w.done = Promise.all([w.about, w.backDone, w.logoDone]).then(([d, b, l]) => { // something didn't come: asked for again next time
     if ((!d || (d.backdrop && !b) || (d.logo && !l)) && wides.get(k) === w) wides.delete(k);
   });
@@ -63,6 +54,8 @@ function wideOf(it, ahead = false) {
   if (wides.size > WIDE_MAX) wides.delete(wides.keys().next().value);
   return w;
 }
+/** Gets an item's wide picture, logo and details ready before Home opens (js/saved-home.js). @returns a promise: all here, and decoded */
+export const widen = (it) => wideOf(it, true).done;
 /** Tests. */
 export function _resetWides() { wides.clear(); }
 
@@ -144,11 +137,11 @@ export function createHomePeek(o) {
   /** All there is of this title so far, in the big card; the rest of it is as on its own card. */
   function paint(el, it, smooth) {
     const w = wideNow(it); const img = el.querySelector('.art img');
-    const own = img && img.complete && img.naturalWidth ? img.src : null;
+    const own = img && img.complete && img.naturalWidth ? img : null;
     const text = (q) => { const e = el.querySelector(q); return e ? e.textContent : ''; };
     const bar = el.querySelector('.progress > i');
     big.show({
-      picture: w && w.backOk ? w.back.src : own, logo: w && w.logoOk ? w.logo.src : null,
+      picture: w && w.backOk ? w.back : own, logo: w && w.logoOk ? w.logo : null,
       initials: text('.initials'), progress: bar ? bar.style.width : '', watched: !!el.querySelector('.watched-badge'),
     }, smooth);
   }

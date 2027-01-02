@@ -253,6 +253,9 @@ const cardKey = (it) => `${it.type === 'movie' ? 'm' : 's'}|${it.type === 'episo
 /** The same, if it's already known: no waiting. Null otherwise. */
 export const aboutNow = (it) => ABOUT.get(cardKey(it)) || null;
 
+/** Known from last time (js/saved-home.js). */
+export function tell(it, d) { const k = cardKey(it); if (!ABOUT.has(k)) ABOUT.set(k, d); }
+
 /** @param o.ahead  for a card you might go to next: waits its turn (see lane). Asking again without it puts it first. */
 export function about(it, o = {}) {
   const k = cardKey(it);

@@ -563,6 +563,41 @@ describe('home library (HomeActivity.startLibrary)', () => {
   });
 });
 
+describe('the big card', () => {
+  const bigs = () => [...root.querySelectorAll('.big')]; const title = () => bigs()[0].querySelector('.title').textContent;
+  const under = () => [...root.querySelectorAll('.card.under')];
+  /** One big card, for the card with the focus, which is hidden behind it. */
+  const right = () => { expect(bigs()).toHaveLength(1); expect(under()).toEqual([document.activeElement]); expect(bigs()[0].parentNode).toBe(document.activeElement.closest('.home-row')); expect(title()).toBe(document.activeElement.querySelector('.title').textContent); };
+
+  it('goes with you along, up and down the rows, however quickly; a channel and the top bar have none', async () => {
+    vi.useFakeTimers();
+    try {
+      store.toggleFav(L('c1')); store.toggleFav(L('c2')); ['f1', 'f2', 'f3'].forEach((id) => store.toggleFav(M(id)));
+      router.go('home'); await vi.advanceTimersByTimeAsync(50);
+      expect(bigs()).toHaveLength(0);
+      press(40); await vi.advanceTimersByTimeAsync(600); right(); expect(row('fav_movie').classList.contains('room')).toBe(true);
+      for (const k of [39, 39, 37, 39, 39, 39, 40, 39, 38, 40, 40, 38]) press(k);
+      await vi.advanceTimersByTimeAsync(600); right();
+      press(38); press(38); press(38); await vi.advanceTimersByTimeAsync(600);
+      expect(bigs()).toHaveLength(0); expect(under()).toHaveLength(0); expect(root.querySelector('.home-row.room')).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('is there again, alone, when you come back from a film page, and when its row is made anew', async () => {
+    router.go('home'); await settle();
+    card('new_movies', 1).focus(); await new Promise((r) => setTimeout(r, 130)); right(); card('new_movies', 1).click(); router.back(); await settle(); right();
+    expect(document.activeElement).toBe(card('new_movies', 1));
+    press(MENU); expect(bigs()).toHaveLength(1); // it stays behind the menu
+    [...document.querySelectorAll('.dialog-item')].find((b) => /Watched/.test(b.textContent)).click(); await settle();
+    right(); expect(bigs()[0].querySelector('.watched-badge')).not.toBeNull();
+  });
+
+  it('previews off: plain posters with the outline, as they are', async () => {
+    store.setHomePreviews(0); router.go('home'); await settle(); card('new_movies', 1).focus();
+    expect(bigs()).toHaveLength(0); expect(under()).toHaveLength(0); expect(root.querySelector('.home.bigs')).toBeNull();
+  });
+});
+
 describe('new rows arriving while you are using Home', () => {
   it('a row that has not changed is kept as it is, focus and all', async () => {
     store.toggleFav(L('c1')); router.go('home'); await settle(12);

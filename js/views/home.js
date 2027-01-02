@@ -11,6 +11,8 @@ import * as whatsNew from '../whats-new.js';
 import * as updater from '../updater.js';
 import * as sync from '../sync.js';
 import * as newEps from '../new-episodes.js';
+import * as filters from '../filters.js';
+import * as savedHome from '../saved-home.js';
 import { showItemMenu } from '../item-menu.js';
 import { showDialog } from '../ui/dialog.js';
 import { createHomePeek } from '../home-peek.js';
@@ -54,10 +56,18 @@ export const NEW_EPISODES_DELAY_MS = 6000; // once Home has settled
 
 const fresh = (acct) => ({
   acct, newMovies: null, newSeries: null, topMovies: null, topSeries: null, topSig: '', recRows: null, recSig: null,
-  loadingNew: false, focus: null, scrollTop: 0, built: new Map(),
+  loadingNew: false, focus: null, scrollTop: 0, built: new Map(), filters: filters.getVersion(),
+  ...savedHome.take(acct), // the app has just opened: what Home showed last time
 });
 let memo = fresh('');
-const accountKey = () => { const a = store.current(); return a ? `${a.id}|${a.server}|${a.user}` : ''; };
+const accountKey = () => store.login();
+/** A new Home, with the rows the last one had until they've been looked up again (unless something has been hidden since). */
+function anew(was) {
+  const m = fresh(accountKey());
+  if (was.acct === m.acct && was.filters === m.filters) for (const k of ['newMovies', 'newSeries', 'topMovies', 'topSeries', 'recRows', 'old']) m[k] = was[k];
+  return m;
+}
+const save = (m) => savedHome.changed(m, () => !!mounted);
 function memoNow() {
   const k = accountKey();
   if (memo.acct !== k) memo = fresh(k);
@@ -86,6 +96,7 @@ async function loadNewArrivals() {
   if (m !== memo) return;
   if (r2) m.newSeries = r2;
   if (mounted) mounted.remoteChanged(true);
+  save(m);
 }
 
 /** HomeActivity.loadTop10: Netflix UK Top 10 matched to this library; rows rebuild only if it changed. */
@@ -93,12 +104,13 @@ async function loadTop10() {
   const m = memoNow();
   const r = await top10.enqueue(async () => {
     const d = await top10.refresh();
-    if (!d) return null;
+    if (!d) return savedHome.topOf(m);
     let movies = repo.cached(MOVIE); let series = repo.cached(SERIES);
     if (!movies && repo.hasLibrary()) movies = await repo.streams(MOVIE).catch(() => null);
     if (!series && repo.hasLibrary()) series = await repo.streams(SERIES).catch(() => null);
     return [await top10.matchAsync(d.films, movies), await top10.matchAsync(d.tv, series)];
   }).catch(() => null);
+  save(m);
   if (!r || m !== memo) return;
   const s = `${sig(r[0])}|${sig(r[1])}`;
   if (s === m.topSig) return;
@@ -111,7 +123,8 @@ async function loadTop10() {
 async function loadRecs() {
   if (!store.homeShows('recommended')) return;
   const m = memoNow();
-  const r = await top10.enqueue(() => recs.rows()).catch(() => null);
+  const r = await top10.enqueue(async () => savedHome.recsOf(m, await recs.rows())).catch(() => null);
+  save(m);
   if (!r || m !== memo) return;
   const s = r.map((row) => row.title + sig(row.items)).join('');
   if (s === m.recSig) return;
@@ -171,7 +184,7 @@ export function fill(card) {
   if (!p) return;
   card._pic = null;
   const img = card.querySelector('.art img');
-  pictures.load(img, p.image, p.it, { wide: p.wide, ok: () => { const ph = card.querySelector('.initials'); if (ph) ph.remove(); } });
+  pictures.load(img, p.image, p.it, { wide: p.wide, keep: true, ok: () => { const ph = card.querySelector('.initials'); if (ph) ph.remove(); } });
 }
 
 /** Pictures are fetched this many at a time while you're moving, this often (ms). */
@@ -652,7 +665,7 @@ export function homeView() {
       if (!resumed) {
         // back on the Home tab: start at the top again, but with the rows already made
         const { built, acct } = memo;
-        memo = fresh(accountKey());
+        memo = anew(memo);
         if (acct === memo.acct) { memo.built = built; for (const s of built.values()) { s._strip.to(0, false); s._at = 0; } }
       }
       else memoNow();

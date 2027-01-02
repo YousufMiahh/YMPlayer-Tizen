@@ -13,10 +13,10 @@ const EASE = 'cubic-bezier(0.33, 0.67, 0.67, 1)';
 const FACES = 3;
 
 const make = (tag, name, text) => { const e = document.createElement(tag); e.className = name; if (text) e.textContent = text; return e; };
-function picture(name, src) {
-  const i = make('img', name);
-  i.alt = ''; i.decoding = 'sync'; // it's been decoded already: never a frame without it
-  i.src = src;
+/** The very <img> it was got ready in (its bytes may be let go of once nothing shows them), or a copy of one that's on the page. */
+function picture(name, img) {
+  const i = img.isConnected ? img.cloneNode() : img;
+  i.className = name; i.alt = ''; i.decoding = 'sync'; // it's been decoded already: never a frame without it
   return i;
 }
 function fade(el, from, ms) { return canAnimate(el) ? el.animate([{ opacity: from }, { opacity: 1 - from }], { duration: ms, easing: EASE, fill: from ? 'forwards' : 'none' }) : null; }
@@ -31,9 +31,9 @@ export function createBigCard(row) {
 
   return {
     el, art, row,
-    /** @param f  {picture, logo, initials (for when there's no picture), progress (css width), watched}: nothing happens if that's what it shows */
+    /** @param f  {picture, logo (<img>s), initials (for when there's no picture), progress (css width), watched}: nothing happens if that's what it shows */
     show(f, smooth) {
-      const s = JSON.stringify(f);
+      const s = JSON.stringify({ ...f, picture: f.picture && f.picture.src, logo: f.logo && f.logo.src });
       if (s === shown) return;
       shown = s;
       const face = make('div', 'face');
