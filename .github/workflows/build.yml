@@ -57,9 +57,94 @@ jobs:
 
       - name: Look
         run: |
-          cd "$TIZEN_HOME/tools/certificate-generator"; find . -type f | head -50
-          find . -name "*.p12" -o -name "*.crt" -o -name "*.cer" -o -name "*.pem" | while read f; do echo "== $f"; openssl x509 -in "$f" -noout -subject -dates 2>/dev/null || openssl x509 -inform der -in "$f" -noout -subject -dates 2>/dev/null; done
+          set +e
+          openssl x509 -in "$TIZEN_HOME/tools/certificate-generator/certificates/developer/tizen-developer-ca.cer" -noout -subject -dates || openssl x509 -inform der -in "$TIZEN_HOME/tools/certificate-generator/certificates/developer/tizen-developer-ca.cer" -noout -subject -dates
           mkdir -p /tmp/c; PW=testonly123
           tizen certificate -a A -p $PW -c GB -n "YM Player CI" -f a -- /tmp/c; echo "exit $?"; ls -l /tmp/c
-          find "$TIZEN_HOME/../tizen-studio-data" -name "*.log" | while read f; do echo "== $f"; tail -60 "$f"; done
-          java -version; date
+          find "$TIZEN_HOME/../tizen-studio-data" -name "*.log" | while read f; do echo "== $f"; tail -40 "$f"; done
+          date
+      - name: Generate self-signed author + distributor certificate
+        run: |
+          set -euo pipefail
+          CERT_DIR="$RUNNER_TEMP/tizen-certs"
+          mkdir -p "$CERT_DIR"
+          PW="ci-$(openssl rand -hex 8)"
+          echo "::add-mask::$PW"
+          # Author + distributor certs: both generated fresh every run (self-signed,
+          # throwaway). We use our own distributor cert rather than the SDK's bundled
+          # one: on a headless runner the bundled one's password is stored in a
+          # keyring-backed .pwd file that doesn't exist, so packaging can't read it.
+          # On a rooted TV (Vetro re-signs with your Samsung cert) this is equivalent.
+          # Made with openssl rather than `tizen certificate`: that one signs them with the
+          # SDK's own developer CA, which ran out on 1 January 2027.
+          cert() { # file, name
+            openssl req -x509 -newkey rsa:2048 -sha256 -days 3650 -nodes -subj "/C=GB/CN=$2 CA" \
+              -keyout "$CERT_DIR/$1-ca.key" -out "$CERT_DIR/$1-ca.crt"
+            openssl req -newkey rsa:2048 -sha256 -nodes -subj "/C=GB/CN=$2" \
+              -keyout "$CERT_DIR/$1.key" -out "$CERT_DIR/$1.csr"
+            openssl x509 -req -sha256 -days 3650 -in "$CERT_DIR/$1.csr" -out "$CERT_DIR/$1.crt" \
+              -CA "$CERT_DIR/$1-ca.crt" -CAkey "$CERT_DIR/$1-ca.key" -CAcreateserial
+            openssl pkcs12 -export -name "$1" -passout "pass:$PW" -out "$CERT_DIR/$1.p12" \
+              -inkey "$CERT_DIR/$1.key" -in "$CERT_DIR/$1.crt" -certfile "$CERT_DIR/$1-ca.crt" \
+              -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1
+          }
+          cert ymplayer-author "YM Player CI"
+          cert ymplayer-dist "YM Player Dist"
+          tizen security-profiles add -n ymplayer-ci \
+            -a "$CERT_DIR/ymplayer-author.p12" -p "$PW" \
+            -d "$CERT_DIR/ymplayer-dist.p12" -dp "$PW"
+          # No desktop keyring on the runner: the CLI stores passwords as references
+          # to .pwd files it never creates. Write both passwords inline instead.
+          PROFILES="$TIZEN_HOME/../tizen-studio-data/profile/profiles.xml"
+          AUTHOR_PW="$PW" python3 - "$PROFILES" <<'PY'
+          import os, sys, xml.etree.ElementTree as ET
+          path = sys.argv[1]
+          tree = ET.parse(path)
+          for prof in tree.getroot().iter('profile'):
+              if prof.get('name') != 'ymplayer-ci':
+                  continue
+              for item in prof.iter('profileitem'):
+                  if item.get('distributor') in ('0', '1') and item.get('key'):
+                      item.set('password', os.environ['AUTHOR_PW'])
+                      print('set inline password for profileitem', item.get('distributor'))
+          tree.write(path)
+          PY
+          tizen security-profiles list
+
+      - name: Stage app files (excludes dev files)
+        run: |
+          set -euo pipefail
+          STAGE="$RUNNER_TEMP/ymplayer-app"
+          rm -rf "$STAGE"; mkdir -p "$STAGE"
+          # Only runtime files ship: config.xml, index.html, js/, css/, assets/
+          rsync -a \
+            --exclude='*.test.js' \
+            config.xml index.html js css assets "$STAGE/"
+          echo "STAGE=$STAGE" >> "$GITHUB_ENV"
+          find "$STAGE" -type f | sort
+
+      - name: tizen build-web + package .wgt
+        run: |
+          set -euo pipefail
+          cd "$STAGE"
+          # Surface the Tizen CLI log on any failure below (the CLI prints only
+          # "An error has occurred. See the log file" to stdout).
+          CLI_LOG="$TIZEN_HOME/../tizen-studio-data/cli/logs/cli.log"
+          dump_log() { echo "::group::tizen cli.log"; tail -n 60 "$CLI_LOG" 2>/dev/null || echo "(no cli.log at $CLI_LOG)"; echo "::endgroup::"; }
+          trap 'dump_log' ERR
+          tizen build-web -- .
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          # build-web writes to .buildResult; package that dir
+          tizen package -t wgt -s ymplayer-ci -o "$GITHUB_WORKSPACE/out" -- "$STAGE/.buildResult"
+          ls -l "$GITHUB_WORKSPACE/out"
+          WGT=$(ls "$GITHUB_WORKSPACE"/out/*.wgt | head -n1)
+          mv "$WGT" "$GITHUB_WORKSPACE/out/YMPlayer.wgt"
+          unzip -l "$GITHUB_WORKSPACE/out/YMPlayer.wgt"
+          # Guard: no tests/node_modules in the package
+          if unzip -l "$GITHUB_WORKSPACE/out/YMPlayer.wgt" | grep -E 'node_modules|\.test\.js|/test/'; then
+            echo "dev files leaked into the wgt"; exit 1
+          fi
+
+      - name: Signatures
+        run: |
+          cd /tmp; mkdir w; cd w; unzip -q "$GITHUB_WORKSPACE/out/YMPlayer.wgt"; ls; grep -c X509Certificate author-signature.xml signature1.xml
