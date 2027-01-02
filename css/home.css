@@ -23,6 +23,7 @@
 .home .card { position: absolute; transform: none !important; top: calc(22 * var(--u)); transition: none; }
 .home .card.under { opacity: 0; } /* the big card stands for it */
 .home.bigs .card:not(.channel) .art::after { opacity: 0; } /* ... and has the outline */
+.home.bigs .card:not(.channel) .title { color: var(--text2); } .home.bigs .card:not(.channel) .sub { color: var(--text3); } /* ... and the title in white */
 .home-empty { margin: 0; padding-top: calc(80 * var(--u)); font-size: calc(18 * var(--u)); color: var(--text2); text-align: center; white-space: pre-line; line-height: var(--lh); }
 .home-empty[hidden] { display: none; }
 
@@ -33,7 +34,7 @@
 /* The card you're on: a big 16:9 one over the row's first place (js/ui/big-card.js). It hangs from where the strip ends. */
 .big { position: absolute; left: 90px; /* 64u, on a whole pixel as the cards are */ width: calc(var(--big) * var(--u)); --foot: calc((52.4 + var(--line)) * var(--u)); }
 .big .art {
-  position: absolute; left: 0; bottom: var(--foot); width: 100%; height: calc(var(--art) * var(--u)); border-radius: var(--r-card);
+  position: absolute; left: 0; bottom: calc(var(--foot) - 0.4px); width: 100%; height: calc(var(--art) * var(--u) + 0.4px); border-radius: var(--r-card); /* (a whole number of pixels: the outline meets a preview's edge) */
 }
 /* what's in it: a layer of its own, drawn once, that fades in over the last */
 .big .face {

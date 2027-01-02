@@ -26,6 +26,6 @@ await page.context().route('**/art/**', (r) => r.abort());
 await page.reload(); await page.waitForSelector('.card:focus'); await wait(5000);
 for (let i = 0; i < 4; i++) { await page.keyboard.press('ArrowDown'); await wait(500); } await wait(2500);
 const p = await page.evaluate(() => [...document.activeElement.closest('.strip').querySelectorAll('.card')].slice(0, 6).map((c) => { const i = c.querySelector('.art img'); return [i.naturalWidth > 0, i.src.slice(0, 40)]; }));
-ok('posters from TMDB instead', p.every((x) => x[0] && x[1].includes('image.tmdb.org')), JSON.stringify(p[0]));
+ok('posters from TMDB, or the ones kept on the TV, instead', p.every((x) => x[0] && /image\.tmdb\.org|^blob:/.test(x[1])), JSON.stringify(p[0]));
 if (process.argv[3]) await page.screenshot({ path: process.argv[3] });
 console.log(`${bad} problems`); await close(); process.exit(bad ? 1 : 0);

@@ -8,6 +8,8 @@ import { watchedBadge } from './widgets.js';
 export const FADE_MS = 110;
 /** The title and details: the old ones go at once, the new ones come in a little quicker than the picture. */
 export const WORDS_MS = 90;
+/** Leaving a row it takes a little longer, while the others close up to where it was. */
+export const AWAY_MS = 180;
 const EASE = 'cubic-bezier(0.33, 0.67, 0.67, 1)';
 /** With keys coming quicker than the fades, no more pictures than this over one another. */
 const FACES = 3;
@@ -62,7 +64,7 @@ export function createBigCard(row) {
     tell(info) { words.appendChild(info); fade(info, 0, WORDS_MS); },
     /** You've left this row. */
     away(smooth) {
-      const going = smooth ? [...art.children, words].filter(Boolean).map((x) => fade(x, 1, FADE_MS)).filter(Boolean) : [];
+      const going = smooth ? [...art.children, words].filter(Boolean).map((x) => fade(x, 1, AWAY_MS)).filter(Boolean) : [];
       if (going.length) going[going.length - 1].onfinish = () => el.remove(); else el.remove();
     },
   };
