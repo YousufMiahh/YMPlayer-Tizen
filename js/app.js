@@ -6,6 +6,7 @@ import * as repo from './repo.js';
 import { restoreTvMute } from './live-preview.js';
 import * as whatsNew from './whats-new.js';
 import * as sync from './sync.js';
+import * as voice from './voice.js';
 import { applyTheme } from './ui/theme.js';
 import * as backdrop from './ui/backdrop.js';
 import { isSection, prepareBack } from './ui/topbar.js';
@@ -86,6 +87,7 @@ export function boot(rootEl) {
   window.addEventListener('pagehide', onLeave);
   window.addEventListener('beforeunload', onLeave);
 
+  voice.start(); // the remote's microphone searches the app
   router.go('splash');
 
   return () => {

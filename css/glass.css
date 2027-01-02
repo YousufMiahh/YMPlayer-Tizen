@@ -282,3 +282,6 @@ body.video-on .toast { bottom: calc(230 * var(--u)); } /* clear of the controls 
 .browse[data-mode="guide"] .b-now { padding: calc(4 * var(--u)) 0 calc(6 * var(--u)); -webkit-line-clamp: 1; }
 .browse[data-mode="guide"] .b-desc { padding: calc(8 * var(--u)) 0 calc(10 * var(--u)); -webkit-line-clamp: 2; }
 .browse[data-mode="guide"] .b-next { padding-top: calc(4 * var(--u)); -webkit-line-clamp: 1; }
+
+/* "This video is playing in 4K" at the top of Audio & Subtitles */
+.tp-quality { color: var(--text); font-weight: 500; padding-bottom: 0; }

@@ -273,6 +273,11 @@ export function searchView() {
   }
 
   function restore() {
+    if (st.spoken) { // asked for by voice: straight onto the first result
+      st.spoken = false;
+      const c = firstCard();
+      if (c) { focusCard(c); return; }
+    }
     const f = st.focus;
     if (f && f.slot !== undefined) slots[f.slot].firstElementChild?._all?.(); // back where you were, however far along
     right.scrollTop = st.scrollTop || 0;

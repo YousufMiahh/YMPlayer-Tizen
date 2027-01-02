@@ -1,7 +1,8 @@
 // Port of TopBar.java: "YM" mark, centred pill track with the six section tabs and a gliding white
-// highlight, HH:mm clock. Resting on a tab for 450 ms opens it (Settings needs OK); OK on the current
+// highlight, HH:mm clock. Resting on a tab for 220 ms opens it (Settings needs OK); OK on the current
 // tab is "reselect". Home stays at the bottom of the stack: Home -> X pushes, X -> Y replaces,
 // -> Home pops back to Home. Back from a section returns to Home with a slide from the left.
+import { warm } from '../browse.js';
 import { router } from '../router.js';
 import * as nav from '../nav.js';
 import * as backdrop from './backdrop.js';
@@ -12,7 +13,7 @@ export const TABS = [
   ['series', 'Series'], ['search', 'Search'], ['settings', 'Settings'],
 ];
 export const SECTIONS = TABS.map((t) => t[0]);
-export const DWELL_MS = 450;     // TopBar.java:126
+export const DWELL_MS = 220;     // TopBar.java
 export const GLIDE_MS = 360;     // TopBar.java:271
 export const APPEAR_MS = 230;    // TopBar.java:265
 export const VANISH_MS = 160;    // TopBar.java:153
@@ -159,6 +160,7 @@ export function createTopBar(current, opts = {}) {
       clearTimeout(dwell);
       glideTo(b);
       if (id !== current && id !== 'settings') {
+        warm(id);
         dwell = setTimeout(() => {
           if (document.activeElement === b && b.isConnected) go(current, id, true);
         }, DWELL_MS);

@@ -2,7 +2,7 @@
 // info panel and the live preview for Live TV, a poster grid for Movies and Series.
 //
 // Keys (BrowseActivity.dispatchKeyEvent / onKeyDown / onBackPressed, Samsung = no ☰ key):
-//   categories  ▲▼ move (a category opens 350 ms after you stop), ▶ / OK open it and go to its
+//   categories  ▲▼ move (a category opens 200 ms after you stop), ▶ / OK open it and go to its
 //               first item (Search: the box), Hold OK = Favourite / Hide dialog, Menu = Hide,
 //               ▲ on the top row = the current tab, Back = Home
 //   content     ▲▼◀▶ move, ◀ from the first column = back to the categories (on the open one),

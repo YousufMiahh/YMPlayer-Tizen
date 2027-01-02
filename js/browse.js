@@ -1,10 +1,11 @@
 // The data side of BrowseActivity: the category list with its special entries, which category
 // shows on arrival, the special lists, Android's texts, and in-section search.
+import * as pictures from './pictures.js';
 import * as store from './store.js';
 import * as repo from './repo.js';
 import * as filters from './filters.js';
 import * as match from './match.js';
-import { LIVE, MOVIE, CATEGORY } from './item.js';
+import { LIVE, MOVIE, SERIES, CATEGORY } from './item.js';
 import { HOLD_OK } from './ui/theme.js';
 
 export const SEARCH = '__search';
@@ -14,7 +15,7 @@ export const CONTINUE = '__continue';
 export const ALL = '__all';
 
 /** BrowseActivity timings. */
-export const DWELL_MS = 350;          // a category opens 350 ms after the selection stops
+export const DWELL_MS = 200;          // a category opens 200 ms after the selection stops
 export const EPG_DELAY_MS = 400;      // the selected channel's guide loads after 400 ms
 export const PREVIEW_DELAY_MS = 450;  // the live preview starts once you pause on a channel
 export const SEARCH_DEBOUNCE_MS = 300;
@@ -165,4 +166,20 @@ export async function categoryItems(type, id) {
 /** The categories to list: the provider's, minus hidden ones and hidden countries. */
 export async function visibleCategories(type) {
   return filters.categories(type, await repo.categories(type));
+}
+
+/**
+ * You've moved onto this section's tab: its categories, the list it opens on and the first
+ * pictures are fetched while the page is on its way.
+ */
+export async function warm(section) {
+  const type = { live: LIVE, movies: MOVIE, series: SERIES }[section];
+  if (!type) return;
+  try {
+    const list = buildCategoryList(type, await visibleCategories(type)); const c = list[startIndex(type, list)];
+    const items = !c ? [] : isSpecial(c.id) ? specialList(c.id, type) : await categoryItems(type, c.id);
+    for (const it of items.slice(0, 10)) {
+      if (it.icon && !pictures.down(it.icon)) { const img = new Image(); img.decoding = 'async'; img.src = pictures.sized(it.icon); }
+    }
+  } catch { /* the page itself says what's wrong */ }
 }

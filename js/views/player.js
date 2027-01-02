@@ -692,6 +692,11 @@ export function playerView() {
         if (cur.parentIcon) favTarget.icon = cur.parentIcon;
       }
     }
+    const size = player.videoSize();
+    if (size) {
+      note(`This ${isLive() ? 'channel' : 'video'} is playing in ${player.quality(...size)}  ·  ${size[0]} × ${size[1]}`);
+      trList.lastElementChild.classList.add('tp-quality');
+    }
     if (favTarget) {
       const fav = favTarget;
       const what = cur.type === EPISODE ? 'series ' : '';

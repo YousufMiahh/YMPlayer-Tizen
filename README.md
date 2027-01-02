@@ -15,7 +15,7 @@ AVPlay.
 - **Movie and series pages** with Play / Resume, Start Over, Favourite, Queue, Watched and
   **trailers**. Watched films and episodes carry a ✓; season pills count them.
 - **Player**: channel list, subtitles and audio tracks, picture shape (Fit, Fill, Stretch, 16:9,
-  4:3, remembered per channel / film / series), scrubbing, **Skip Intro**, Next Episode / Next in
+  4:3, remembered per channel / film / series), what quality it is playing in, scrubbing, **Skip Intro**, Next Episode / Next in
   Queue, automatic recovery when a stream stalls or drops out part-way.
 - **Search** across channels, movies and series at once (All / Live TV / Movies / Series).
 - **Settings**: several accounts, theme (dark / light), what Home shows, hidden countries and

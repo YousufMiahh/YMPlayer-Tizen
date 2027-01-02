@@ -144,15 +144,25 @@ export const PIC_16_9 = 3;
 export const PIC_4_3 = 4;
 const SCREEN_W = 1920; const SCREEN_H = 1080;
 
-/** The playing video's own width / height, or 0 when the TV doesn't say. */
-function videoAspect(av) {
+/** The playing video's own [width, height], or null when the TV doesn't say. */
+export function videoSize(av = getAvplay()) {
   try {
     const v = (av.getCurrentStreamInfo() || []).find((t) => t.type === 'VIDEO');
     const info = v ? parse(v.extra_info) : {};
     const w = Number(info.Width); const h = Number(info.Height);
-    return w > 0 && h > 0 ? w / h : 0;
-  } catch { return 0; }
+    return w > 0 && h > 0 ? [w, h] : null;
+  } catch { return null; }
 }
+
+/** Engine.quality: "4K", "1080p"… going by the width too, since films leave off the black bars (3840 x 1600 is 4K). */
+export function quality(w, h) {
+  const lines = Math.max(h, Math.round(w * 9 / 16));
+  const at = [[4000, '8K'], [1800, '4K'], [1300, '1440p'], [1000, '1080p'], [700, '720p'], [560, '576p'], [470, '480p']].find(([n]) => lines >= n);
+  return at ? at[1] : `${h}p`;
+}
+
+/** The playing video's width / height, or 0. */
+function videoAspect(av) { const s = videoSize(av); return s ? s[0] / s[1] : 0; }
 
 /**
  * Where the picture goes for a shape: [x, y, w, h, method].

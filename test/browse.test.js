@@ -196,14 +196,14 @@ describe('Browse screen: arrival and categories', () => {
     expect(api.categories).not.toHaveBeenCalled();
   });
 
-  it('a category opens 350 ms after the selection stops (dwell), and is marked from then on', async () => {
+  it('a category opens 200 ms after the selection stops (dwell), and is marked from then on', async () => {
     await open('live');
     press(K.DOWN); press(K.DOWN); press(K.DOWN); // All Channels
-    await wait(300);
+    await wait(150);
     expect(st().currentCat.id).toBe('1');
     press(K.DOWN); // UK | News again: restarts the wait
     press(K.DOWN); // UK | Sports
-    await wait(349);
+    await wait(199);
     expect(st().currentCat.id).toBe('1');
     await wait(2);
     expect(st().currentCat.id).toBe('2');

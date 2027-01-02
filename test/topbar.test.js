@@ -50,7 +50,7 @@ describe('dwell to open', () => {
     setNavigator((from, to) => calls.push([from, to]));
   });
 
-  it('resting on a tab for 450 ms opens it', () => {
+  it('resting on a tab for 220 ms opens it', () => {
     const bar = createTopBar('home');
     host.appendChild(bar.el);
     bar.tab('movies').focus();
@@ -62,15 +62,15 @@ describe('dwell to open', () => {
     expect(_state().enterDirection).toBe(1);
   });
 
-  it('moving on before 450 ms cancels the open', () => {
+  it('moving on before 220 ms cancels the open', () => {
     const bar = createTopBar('home');
     host.appendChild(bar.el);
     bar.tab('live').focus();
-    vi.advanceTimersByTime(300);
+    vi.advanceTimersByTime(150);
     bar.tab('movies').focus();
-    vi.advanceTimersByTime(300);
+    vi.advanceTimersByTime(150);
     expect(calls).toEqual([]);
-    vi.advanceTimersByTime(200);
+    vi.advanceTimersByTime(100);
     expect(calls).toEqual([['home', 'movies']]);
   });
 

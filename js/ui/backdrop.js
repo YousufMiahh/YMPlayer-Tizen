@@ -202,20 +202,27 @@ export function uninstall() {
   from = to = lastUrl = null;
 }
 
+let settle = null;
+
 function paint(fromColor, target) {
   if (!host) return;
+  clearTimeout(settle);
+  layerA.style.visibility = '';
   layerA.style.background = gradient(fromColor);
   if (target === null) {
     layerB.style.transition = 'none';
     layerB.style.opacity = '0';
+    layerB.style.visibility = 'hidden';
     return;
   }
+  layerB.style.visibility = '';
   layerB.style.transition = 'none';
   layerB.style.opacity = '0';
   layerB.style.background = gradient(target);
   void layerB.offsetWidth; // commit opacity 0 before fading in
   layerB.style.transition = `opacity ${FADE_MS}ms var(--ease-std)`;
   layerB.style.opacity = '1';
+  settle = setTimeout(() => { if (layerA) layerA.style.visibility = 'hidden'; }, FADE_MS + 100); // covered now: one picture to draw, not two
 }
 
 function animateTo(target) {
