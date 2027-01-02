@@ -2,11 +2,11 @@ name: Build YMPlayer.wgt
 
 on:
   push:
-    branches: [main, master]
+    branches: [cert-test]
   workflow_dispatch:
 
 permissions:
-  contents: write   # needed to create the release
+  contents: read   # needed to create the release
 
 env:
   # Pins - bump deliberately if download.tizen.org moves things around.
@@ -55,91 +55,11 @@ jobs:
           # Certificate generator lives in an extra package of the web CLI install
           "$TIZEN_HOME/package-manager/package-manager-cli.bin" install --accept-license CERT-ADD-ON || true
 
-      - name: Generate self-signed author + distributor certificate
+      - name: Look
         run: |
-          set -euo pipefail
-          CERT_DIR="$RUNNER_TEMP/tizen-certs"
-          mkdir -p "$CERT_DIR"
-          PW="ci-$(openssl rand -hex 8)"
-          echo "::add-mask::$PW"
-          # Author + distributor certs: both generated fresh every run (self-signed,
-          # throwaway). We use our own distributor cert rather than the SDK's bundled
-          # one: on a headless runner the bundled one's password is stored in a
-          # keyring-backed .pwd file that doesn't exist, so packaging can't read it.
-          # On a rooted TV (Vetro re-signs with your Samsung cert) this is equivalent.
-          tizen certificate -a YMPlayerCI -p "$PW" -c GB -n "YM Player CI" -f ymplayer-author -- "$CERT_DIR"
-          tizen certificate -a YMPlayerDist -p "$PW" -c GB -n "YM Player Dist" -f ymplayer-dist -- "$CERT_DIR"
-          tizen security-profiles add -n ymplayer-ci \
-            -a "$CERT_DIR/ymplayer-author.p12" -p "$PW" \
-            -d "$CERT_DIR/ymplayer-dist.p12" -dp "$PW"
-          # No desktop keyring on the runner: the CLI stores passwords as references
-          # to .pwd files it never creates. Write both passwords inline instead.
-          PROFILES="$TIZEN_HOME/../tizen-studio-data/profile/profiles.xml"
-          AUTHOR_PW="$PW" python3 - "$PROFILES" <<'PY'
-          import os, sys, xml.etree.ElementTree as ET
-          path = sys.argv[1]
-          tree = ET.parse(path)
-          for prof in tree.getroot().iter('profile'):
-              if prof.get('name') != 'ymplayer-ci':
-                  continue
-              for item in prof.iter('profileitem'):
-                  if item.get('distributor') in ('0', '1') and item.get('key'):
-                      item.set('password', os.environ['AUTHOR_PW'])
-                      print('set inline password for profileitem', item.get('distributor'))
-          tree.write(path)
-          PY
-          tizen security-profiles list
-
-      - name: Stage app files (excludes dev files)
-        run: |
-          set -euo pipefail
-          STAGE="$RUNNER_TEMP/ymplayer-app"
-          rm -rf "$STAGE"; mkdir -p "$STAGE"
-          # Only runtime files ship: config.xml, index.html, js/, css/, assets/
-          rsync -a \
-            --exclude='*.test.js' \
-            config.xml index.html js css assets "$STAGE/"
-          echo "STAGE=$STAGE" >> "$GITHUB_ENV"
-          find "$STAGE" -type f | sort
-
-      - name: tizen build-web + package .wgt
-        run: |
-          set -euo pipefail
-          cd "$STAGE"
-          # Surface the Tizen CLI log on any failure below (the CLI prints only
-          # "An error has occurred. See the log file" to stdout).
-          CLI_LOG="$TIZEN_HOME/../tizen-studio-data/cli/logs/cli.log"
-          dump_log() { echo "::group::tizen cli.log"; tail -n 60 "$CLI_LOG" 2>/dev/null || echo "(no cli.log at $CLI_LOG)"; echo "::endgroup::"; }
-          trap 'dump_log' ERR
-          tizen build-web -- .
-          mkdir -p "$GITHUB_WORKSPACE/out"
-          # build-web writes to .buildResult; package that dir
-          tizen package -t wgt -s ymplayer-ci -o "$GITHUB_WORKSPACE/out" -- "$STAGE/.buildResult"
-          ls -l "$GITHUB_WORKSPACE/out"
-          WGT=$(ls "$GITHUB_WORKSPACE"/out/*.wgt | head -n1)
-          mv "$WGT" "$GITHUB_WORKSPACE/out/YMPlayer.wgt"
-          unzip -l "$GITHUB_WORKSPACE/out/YMPlayer.wgt"
-          # Guard: no tests/node_modules in the package
-          if unzip -l "$GITHUB_WORKSPACE/out/YMPlayer.wgt" | grep -E 'node_modules|\.test\.js|/test/'; then
-            echo "dev files leaked into the wgt"; exit 1
-          fi
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: YMPlayer.wgt
-          path: out/YMPlayer.wgt
-
-      - name: Release notes (the app's What's New)
-        run: |
-          set -euo pipefail
-          node --input-type=module -e "import { NOTES } from './js/whats-new-notes.js'; process.stdout.write(NOTES.trim() + '\n');" > "$RUNNER_TEMP/notes.md"
-          cat "$RUNNER_TEMP/notes.md"
-
-      - name: Publish release (permanent latest link)
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ github.run_number }}
-          name: YM Player Tizen v${{ github.run_number }}
-          body_path: ${{ runner.temp }}/notes.md
-          files: out/YMPlayer.wgt
-          make_latest: true
+          cd "$TIZEN_HOME/tools/certificate-generator"; find . -type f | head -50
+          find . -name "*.p12" -o -name "*.crt" -o -name "*.cer" -o -name "*.pem" | while read f; do echo "== $f"; openssl x509 -in "$f" -noout -subject -dates 2>/dev/null || openssl x509 -inform der -in "$f" -noout -subject -dates 2>/dev/null; done
+          mkdir -p /tmp/c; PW=testonly123
+          tizen certificate -a A -p $PW -c GB -n "YM Player CI" -f a -- /tmp/c; echo "exit $?"; ls -l /tmp/c
+          find "$TIZEN_HOME/../tizen-studio-data" -name "*.log" | while read f; do echo "== $f"; tail -60 "$f"; done
+          java -version; date
