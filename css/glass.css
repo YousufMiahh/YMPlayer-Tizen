@@ -61,15 +61,11 @@ html.light {
 }
 .card.landscape .new-badge { left: calc(12 * var(--u)); top: calc(12 * var(--u)); bottom: auto; transform: none; }
 .poster-cell .new-badge { font-size: calc(12 * var(--u)); }
-.card.peek .new-badge, .card.peek-out .new-badge { display: none; } /* it's in the line under the card meanwhile */
 .ri-meta .new-badge { position: static; transform: none; }
 
 /* Home, like Netflix: the card you're on is always in the first place, the outline says which it is */
-.home .card .art, .home .card:focus .art, .home .card.keep-focus .art, .home .card.poster.peek .art { box-shadow: var(--edge); }
-.home .card.peek .art.pv-through, .home .card.poster.peek .art.pv-through { box-shadow: none; }
+.home .card .art, .home .card:focus .art, .home .card.keep-focus .art { box-shadow: var(--edge); }
 .home .shelf-title, .search .shelf-title { color: var(--text); }
-.row-info, .row-info.room { min-height: calc(116 * var(--u)); }
-.ri-sum { color: var(--text); -webkit-line-clamp: 3; }
 
 /* ---------------------------------------------------------------- pop-ups */
 .dialog-scrim { background: rgba(0,0,0,.55); --dlg-title: var(--text); --dlg-msg: var(--text); --dlg-item: var(--text); --dlg-accent: #B9BCFF; --dlg-bg: #fff; }

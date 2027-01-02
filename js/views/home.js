@@ -13,7 +13,7 @@ import * as sync from '../sync.js';
 import * as newEps from '../new-episodes.js';
 import { showItemMenu } from '../item-menu.js';
 import { showDialog } from '../ui/dialog.js';
-import { createHomePeek, undress } from '../home-peek.js';
+import { createHomePeek } from '../home-peek.js';
 import { router } from '../router.js';
 import { LIVE, MOVIE, SERIES, key } from '../item.js';
 import {
@@ -26,8 +26,9 @@ import { LONG_PRESS_MS } from '../ui/theme.js';
 import { isOpen as dialogOpen } from '../ui/dialog.js';
 import { toast } from '../ui/toast.js';
 import * as coach from '../ui/coach.js';
-import { createMover, slideFrom, offsetNow, opened, curtain } from '../ui/mover.js';
+import { createMover, slideFrom, offsetNow, MOVE_MS } from '../ui/mover.js';
 import { createStrip } from '../ui/strip.js';
+import { FADE_MS } from '../ui/big-card.js';
 import * as pictures from '../pictures.js';
 import * as backdrop from '../ui/backdrop.js';
 import { u } from '../ui/theme.js';
@@ -155,11 +156,7 @@ export function renderCard(row, it, i, watched = null, fresh = newEps.seriesWith
   if (newEps.has(it, fresh)) art.appendChild(newBadge());
   const title = document.createElement('span');
   title.className = 'title'; title.textContent = it.name || '';
-  if (shape === POSTER) { // it widens when you're on it: this uncovers it (js/ui/mover.js)
-    const frame = document.createElement('span');
-    frame.className = 'frame'; frame.appendChild(art);
-    b.append(frame, title);
-  } else b.append(art, title);
+  b.append(art, title);
   if (sub) {
     const s = document.createElement('span');
     s.className = 'sub'; s.textContent = sub;
@@ -181,12 +178,14 @@ export function fill(card) {
 const FILL_AT_ONCE = 4; const FILL_EVERY = 60;
 /** Presses closer together than this are a key held down. */
 const QUICK_MS = 200;
-/** A widened poster (--peek-w in css/home.css), and how much wider than a plain one that is, in px. */
-const PEEK_W = 523; const PEEK_EXTRA = u(PEEK_W - 196);
+/** How much wider the big card is than a poster, in px (css/home.css: --big). The other shapes are as big as it already. */
+const EXTRA = { [POSTER]: u(523 - 196) };
 /** From one card to the next in a row (css: the card's width and --card-gap), in px. */
 const PITCH = { [POSTER]: u(196 + 18), [CHANNEL]: u(220 + 18), [LANDSCAPE]: u(300 + 18) };
 /** The cards a row has on the page: these many before the one in its first place, and up to these many after it. */
 const BEFORE = 5; const AFTER = 11;
+/** ... and at the very least, the moment you land there: what shows, and what the slide uncovers. */
+const SHOWN = 8;
 /** How high a row is without the details under it (css: title, and .strip), and how high those are, in px. */
 const ROW_H = { [POSTER]: u(418), [CHANNEL]: u(248), [LANDSCAPE]: u(313) }; const INFO_H = u(116);
 /** Cards for the rows further on are made in bits of this long (ms), between frames. */
@@ -208,16 +207,12 @@ function renderShelf(row, watched = store.watchedKeys(), fresh = newEps.seriesWi
   const view = document.createElement('div');
   view.className = 'strip-view';
   const strip = createStrip({
-    view, count: row.items.length, first: u(64), pitch: PITCH[row.shape], extra: PEEK_EXTRA,
+    view, count: row.items.length, first: u(64), pitch: PITCH[row.shape], extra: EXTRA[row.shape],
     make: (i) => renderCard(row, row.items[i], i, watched, fresh), // (made as you get near it)
-    off: undress,
   });
-  strip.track.classList.add(row.shape);
-  if (row.shape === LANDSCAPE && row.items.some((it) => cwCard(it).sub)) strip.track.classList.add('lines');
-  // what the card you're on is (filled in by the Home preview), like Netflix
-  const info = document.createElement('div');
-  info.className = 'row-info'; info.hidden = true;
-  sec.append(shelfTitle(row.title, row.key === 'continue' || row.key === 'queue' || row.sourceKey ? CW_HINT : ''), view, info);
+  sec.classList.add(row.shape);
+  if (row.shape === LANDSCAPE && row.items.some((it) => cwCard(it).sub)) sec.classList.add('lines');
+  sec.append(shelfTitle(row.title, row.key === 'continue' || row.key === 'queue' || row.sourceKey ? CW_HINT : ''), view); // (the big card comes over it when you're here)
   sec._row = row;
   sec._strip = strip;
   return sec;
@@ -230,7 +225,8 @@ export function homeView() {
   let firstRun = false; let timers = []; let tick = null; let cancelTour = () => {};
   let holdTimer = null; let held = false; let holdCard = null; let holdAt = 0;
   let onKeyUp; let onClick; let onFocusIn; let onVisibility;
-  let peek = null; // the highlighted film / series card widening into a preview
+  let peek = null; // the big card, and the preview in it
+  let open = null; // the row it's in
 
   const active = () => document.activeElement;
   const noFocus = () => !active() || active() === document.body || !active().isConnected;
@@ -265,20 +261,54 @@ export function homeView() {
     }
     return tops.get(sec);
   }
-  /** The details under a row came or went: the rows below it have moved (null: any may have). */
-  function moved(sec) {
-    const all = shelves(); height = 0;
-    if (!sec) tops.clear(); else for (let i = all.indexOf(sec) + 1; i < all.length; i++) tops.delete(all[i]);
+  const movedAll = () => { tops.clear(); height = 0; };
+
+  /**
+   * Under the row you're on there's room for the details (.room). `change` gives rows that room or takes it away: the
+   * row `still` stays where it is on the screen, and any others you can see glide over, in step with the page.
+   * @param settled  nothing else is moving: the rows this brings onto the screen glide in too
+   */
+  function reflow(change, still, smooth, settled = false) {
+    const top = page.now; const end = top + page.view;
+    const before = smooth ? shelves().map((sec) => [sec, topOf(sec) + offsetNow(sec)]) : [];
+    const was = topOf(still);
+    change(); movedAll();
+    const by = topOf(still) - was;
+    const seen = (y, sec) => y < end && y + ROW_H[sec._row.shape] + INFO_H > top;
+    for (const [sec, y] of before) {
+      const now = topOf(sec) - by;
+      if (now !== y && (seen(y, sec) || (settled && seen(now, sec)))) slideFrom(sec, y - now);
+    }
+    page.shift(by);
+  }
+  const roomy = () => shelves().filter((s) => s.classList.contains('room'));
+  let settling = null;
+  /**
+   * The row you're on (null: the top bar) gets its room at once, or none if it `want`s none; the one you've left gives
+   * its own up once it has slid off the screen, or at once if it won't. @param still, settled  as for reflow
+   */
+  function makeRoom(sec, want, still, smooth, settled = false) {
+    clearTimeout(settling); settling = null;
+    const all = shelves(); const others = roomy().filter((s) => s !== sec);
+    const later = smooth && !settled && want && others.length > 0 && all.length - all.indexOf(sec) >= 4;
+    if (later) settling = setTimeout(() => { if (root && sec.isConnected) { makeRoom(sec, want, sec, true, true); showCard(active(), true); } }, MOVE_MS + 40);
+    const same = !sec || sec.classList.contains('room') === want;
+    if (!all.length || (same && (later || !others.length))) return;
+    reflow(() => {
+      if (!same) sec.classList.toggle('room', want);
+      if (!later) others.forEach((s) => s.classList.remove('room'));
+    }, still && still.isConnected ? still : sec || all[0], smooth, settled);
   }
 
   /**
    * Like Netflix: the row you're on is always in the same place, at the top (the first one keeps the
    * bar above it), and the card you're on is always in its first place, with a sliver of the one before.
    */
-  function showCard(card, smooth, to = placeFor(card)) {
+  function showCard(card, smooth) {
+    const to = placeFor(card);
     if (!to) return;
     page.to(to.y, smooth);
-    to.sec._strip.to(to.x, smooth);
+    to.sec._strip.to(numberOf(card), smooth);
     fillAround(to.sec, numberOf(card));
   }
   /** Where Home and the row have to be for that. */
@@ -290,7 +320,7 @@ export function homeView() {
       height = height || page.content;
       y = Math.max(0, Math.min(y, height - page.view));
     }
-    return { sec, x: sec._strip.x(numberOf(card)) - u(64), y };
+    return { sec, y };
   }
 
   /**
@@ -357,49 +387,8 @@ export function homeView() {
       sec._strip.keep(0, 0);
       if (performance.now() > until) { again(); return; }
     }
+    for (const sec of rows) { const at = sec._at || 0; sec._strip.keep(at - BEFORE, at + AFTER); } // (the ones far behind go, now and then)
     if (made) { listWanted(); if (filling === null) fillSome(); }
-  }
-
-  /**
-   * Runs `change` (a card widening, another going back to normal). The cards after them are put where
-   * they'll end up, and the ones on screen then glide there from where they were, and the two are
-   * uncovered and covered up in step with them, all on the graphics chip: nothing is laid out or
-   * repainted while they move.
-   * @param then  once the cards are in their places, before anything is set moving
-   */
-  function glide(ones, smooth, change, then) {
-    const near = []; const secs = new Set(ones.map(rowOf).filter(Boolean));
-    for (const sec of secs) {
-      const s = sec._strip; const mine = ones.filter((c) => c.parentNode === s.track);
-      const at = Math.min(...mine.map(numberOf)); const end = s.pos + s.view + PEEK_EXTRA;
-      for (let i = Math.max(s.from, at - 3); i < s.end && s.x(i) <= end; i++) {
-        const c = s.at(i);
-        near.push({ c, s, i, x: s.x(i) + offsetNow(c), e: mine.includes(c) ? opened(c, c.classList.contains('peek') ? 1 : 0) : 0 });
-      }
-    }
-    change();
-    for (const sec of secs) {
-      const w = ones.find((c) => c.classList.contains('peek') && c.classList.contains('poster') && c.parentNode === sec._strip.track);
-      sec._strip.widen(w ? numberOf(w) : -1);
-    }
-    if (then) then();
-    for (const { c, s, i, x, e } of near) {
-      slideFrom(c, smooth ? x - s.x(i) : 0, s.x(i));
-      const wide = c.classList.contains('peek');
-      if (c.classList.contains('poster') && (e !== (wide ? 1 : 0) || c.classList.contains('peek-out'))) fold(c, smooth ? e : (wide ? 1 : 0), wide ? 1 : 0);
-    }
-  }
-
-  /** A poster card on its way from e (how far open it looks) to its wide shape, or back to its own. */
-  function fold(c, e, to) {
-    const art = c.querySelector('.art');
-    let edge = art.querySelector('.edge');
-    if (to && !edge) { edge = document.createElement('span'); edge.className = 'edge'; art.appendChild(edge); }
-    curtain(c, e, to, {
-      frame: art.parentNode, art, pic: art.querySelector('img'), edges: [edge, art.querySelector('.watched-badge')].filter(Boolean),
-      wide: u(PEEK_W), extra: PEEK_EXTRA, picWidth: u(196),
-      done: () => { if (!to) undress(c); else if (!art.classList.contains('has-wide')) art.classList.add('crisp'); }, // still only the poster: drawn at its full size now it's still
-    });
   }
 
   /**
@@ -428,21 +417,28 @@ export function homeView() {
   const placeOf = (sec) => cardAt(sec, sec._at || 0);
 
   let landedAt = 0;
-  /** A card takes the focus. */
+  /** A card takes the focus: the row slides along behind the big card, or the big card goes to another row. */
   function land(card) {
-    const sec = rowOf(card); const at = numberOf(card);
-    const smooth = !instant;
+    const sec = rowOf(card); const at = numberOf(card); const s = sec._strip;
+    const smooth = !instant; const from = here;
     backdrop.tint(card.dataset.art, TINT_AFTER_MS);
-    // a key held down: the card widens once you stop, so the row just runs past
-    const now = Date.now(); const quick = smooth && now - landedAt < QUICK_MS;
+    const now = Date.now(); const quick = smooth && now - landedAt < QUICK_MS; // a key held down
     landedAt = now;
-    sec._strip.keep(Math.min(at - BEFORE, at), at + AFTER); // everything the move uncovers is there before it starts
-    const before = topOf(sec); let to = null; let by = 0;
-    glide([card, peek.card].filter(Boolean), smooth, () => peek.focus(card, quick), () => {
-      to = placeFor(card); by = topOf(sec) - before;
-    });
-    page.shift(by); // details put away in a row above: stay where we are, then glide
-    showCard(card, smooth, to);
+    for (let i = Math.max(0, at - 1); i < at + SHOWN; i++) if (!s.card(i)) break; // everything the move uncovers is there before it starts
+    const big = peek.wants(card);
+    if (open && (open !== sec || !big)) open._strip.close(smooth);
+    if (big) s.choose(at, smooth, open === sec ? 0 : FADE_MS);
+    open = big ? sec : null;
+    peek.focus(card, quick, smooth);
+    makeRoom(sec, big && peek.hasDetails(card), from, smooth);
+    showCard(card, smooth);
+  }
+  /** The focus went up to the top bar. */
+  function leaveRows(el) {
+    const smooth = !instant;
+    if (open) { open._strip.close(smooth); open = null; }
+    peek.focus(el, false, smooth);
+    makeRoom(null, false, here, smooth);
   }
 
   /** HomeActivity.focusFirstCard. With no cards at all, the window's first focusable is the Home tab. */
@@ -482,7 +478,7 @@ export function homeView() {
       if (ref === sec) ref = ref.nextSibling; else box.insertBefore(sec, ref);
     }
     updateEmpty();
-    moved(null);
+    movedAll();
     if (before !== null && anchor.isConnected && page) page.shift(topOf(anchor) - before);
     if (page) {
       const on = active()?.closest?.('.home-row');
@@ -660,6 +656,7 @@ export function homeView() {
         if (acct === memo.acct) { memo.built = built; for (const s of built.values()) { s._strip.to(0, false); s._at = 0; } }
       }
       else memoNow();
+      for (const s of memo.built.values()) { s._strip.close(false); s.classList.remove('room'); s.querySelector('.big')?.remove(); } // as it was left
       root = rootEl;
       // the top bar and the rows are one sheet, sliding behind the screen's edges
       track = document.createElement('div');
@@ -670,7 +667,7 @@ export function homeView() {
       screen.dataset.ownScroll = '';
       page = createMover(screen, track, true, () => globalThis.innerHeight);
       const body = document.createElement('div');
-      body.className = 'home';
+      body.className = `home${store.homePreviews() === 0 ? '' : ' bigs'}`;
       localEl = document.createElement('div'); localEl.className = 'home-local';
       remoteEl = document.createElement('div'); remoteEl.className = 'home-remote';
       emptyEl = document.createElement('p'); emptyEl.className = 'home-empty'; emptyEl.hidden = true;
@@ -678,22 +675,20 @@ export function homeView() {
       sec.page.appendChild(body);
 
       peek = createHomePeek({
-        folds: true,
-        widen: (card, change) => { glide([card], true, change); showCard(card, true); },
         itemOf: (card) => { const x = itemOf(card); return x ? x.it : null; },
-        near: nextTo, resized: moved,
-        revealInfo: () => { const c = active(); if (root && c && c.classList.contains('card')) showCard(c, true); },
+        near: nextTo,
+        none: (sec) => { if (root && sec.isConnected) { makeRoom(sec, false, sec, true, true); showCard(active(), true); } },
       });
       onFocusIn = (e) => {
         const t = e.target;
         if (remoteWaiting && !remoteEl.contains(t)) setTimeout(() => { if (root && remoteWaiting) remoteChanged(); }, 0);
         if (t.classList.contains('card')) { land(t); return; }
-        glide([peek.card].filter(Boolean), !instant, () => peek.focus(t));
+        leaveRows(t);
         if (bar.el.contains(t)) page.to(0, !instant); // back up to the top bar: all the way to the top, as Home first opened
       };
       screen.addEventListener('focusin', onFocusIn);
       onClick = (e) => {
-        const card = e.target.closest && e.target.closest('.card');
+        const card = e.target.closest && (e.target.closest('.big') ? active() : e.target.closest('.card'));
         if (card && localEl.contains(card) || card && remoteEl.contains(card)) pick(card);
       };
       body.addEventListener('click', onClick);
@@ -788,7 +783,7 @@ export function homeView() {
       document.removeEventListener('keyup', onKeyUp);
       document.removeEventListener('visibilitychange', onVisibility);
       if (screen) screen.removeEventListener('focusin', onFocusIn);
-      clearTimeout(filling); filling = null; wanted = []; clearTimeout(making); making = null; here = null;
+      clearTimeout(filling); filling = null; wanted = []; clearTimeout(making); making = null; clearTimeout(settling); settling = null; here = null; open = null;
       root = screen = track = page = bar = localEl = remoteEl = emptyEl = null;
     },
   };

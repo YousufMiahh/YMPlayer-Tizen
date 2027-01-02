@@ -15,15 +15,18 @@ export function fit(pos, view, start, end, content) {
 
 const reduced = () => !!(globalThis.matchMedia && globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches);
 export const canAnimate = (el) => typeof el.animate === 'function' && !reduced();
-const TIMING = { duration: MOVE_MS, easing: MOVE_EASE };
 /** How far through its glide an animation is (0 to 1, easing included): reading it lays nothing out. */
 function through(anim) {
   const p = anim.playState === 'finished' ? null : anim.effect.getComputedTiming().progress;
   return p === null || p === undefined ? 1 : p;
 }
 
-/** @param view the element that clips; @param track what slides in it; @param length () => how big the view is, if that's known without asking the browser */
-export function createMover(view, track, vertical, length = null) {
+/**
+ * @param view the element that clips; @param track what slides in it
+ * @param length () => how big the view is, if that's known without asking the browser; @param ms how long a glide takes
+ */
+export function createMover(view, track, vertical, length = null, ms = MOVE_MS) {
+  const timing = { duration: ms, easing: MOVE_EASE };
   let pos = 0; let glide = null; // {anim, from}: the glide to pos that's running
   const at = (p) => (p ? `translate3d(${vertical ? `0,${-p}px` : `${-p}px,0`},0)` : 'none');
   const put = (p) => { track.style.transform = at(p); };
@@ -38,13 +41,14 @@ export function createMover(view, track, vertical, length = null) {
     put(pos);
     if (Math.abs(p - pos) < 0.5) return;
     const t = (q) => `translate3d(${vertical ? `0,${-q}px` : `${-q}px,0`},0)`;
-    const g = { from: p, anim: track.animate([{ transform: t(p) }, { transform: t(pos) }], TIMING) };
+    const g = { from: p, anim: track.animate([{ transform: t(p) }, { transform: t(pos) }], timing) };
     g.anim.onfinish = () => { if (glide === g) glide = null; };
     glide = g;
   }
   return {
     track,
     get pos() { return pos; },
+    get now() { return now(); },
     get view() { return (length ? length() : size(view)) || (vertical ? 1080 : 1920); },
     get content() { return size(track); },
     /** Go to p, gliding or at once. @returns whether it moved */
@@ -55,7 +59,7 @@ export function createMover(view, track, vertical, length = null) {
       pos = n;
       if (smooth && canAnimate(track)) { glideFrom(was); return true; }
       stop();
-      track.style.transition = smooth ? `transform ${MOVE_MS}ms ${MOVE_EASE}` : 'none';
+      track.style.transition = smooth ? `transform ${ms}ms ${MOVE_EASE}` : 'none';
       put(pos);
       return true;
     },
@@ -73,54 +77,17 @@ export function createMover(view, track, vertical, length = null) {
   };
 }
 
-const running = new WeakMap(); // element -> its slide {anim, dx}
+const running = new WeakMap(); // element -> its slide {anim, dy}
 
-/** How far an element is from its place because of a slide still running. */
-export function offsetNow(el) { const r = running.get(el); return r ? r.dx * (1 - through(r.anim)) : 0; }
+/** How far down an element is from its place because of a slide still running. */
+export function offsetNow(el) { const r = running.get(el); return r ? r.dy * (1 - through(r.anim)) : 0; }
 
-/** The element has just been put dx away from where it was: glide it over from there. x: where its own transform has it. */
-export function slideFrom(el, dx, x = 0) {
+/** The element has just been put dy away from where it was: glide it over from there, in step with the page. */
+export function slideFrom(el, dy) {
   const r = running.get(el);
   if (r) { r.anim.cancel(); running.delete(el); }
-  if (Math.abs(dx) < 1 || !canAnimate(el)) return;
-  const me = { dx, anim: el.animate([{ transform: `translate3d(${x + dx}px,0,0)` }, { transform: `translate3d(${x}px,0,0)` }], TIMING) };
+  if (Math.abs(dy) < 1 || !canAnimate(el)) return;
+  const me = { dy, anim: el.animate([{ transform: `translate3d(0,${dy}px,0)` }, { transform: 'translate3d(0,0,0)' }], { duration: MOVE_MS, easing: MOVE_EASE }) };
   running.set(el, me);
   me.anim.onfinish = () => { if (running.get(el) === me) running.delete(el); };
-}
-
-const curtains = new WeakMap(); // card -> {anims, from, to, done}
-
-/** How wide a card looks: 0 its usual width, 1 widened, between the two while it's on its way. */
-export function opened(card, rest) { const c = curtains.get(card); return c ? c.from + (c.to - c.from) * through(c.anims[0]) : rest; }
-
-/** Ends it where it is: the card shows as it's laid out. */
-export function drop(card) { const c = curtains.get(card); if (c) { curtains.delete(card); c.anims.forEach((a) => a.cancel()); } }
-
-/**
- * A card growing into its wide shape (to = 1) or going back (0), without laying out or repainting
- * a thing: it's laid out wide all along, and its frame slides back over it (what's in the frame is
- * slid the other way, so it stays put) to uncover it or cover it up. The corners stay round, and
- * its right edge keeps in step with the cards beside it, which glide with the same timing.
- * @param p.frame  clips; @param p.art what's in it; @param p.pic the poster, always as wide as what shows
- * @param p.picWidth  how wide the poster is laid out (scaled up or down from there)
- * @param p.edges  what belongs to the right-hand edge; @param p.wide, p.extra  px: widened, and how much of that is new
- * @param p.done   the card may be laid out as it will stay (called at once where nothing can move)
- */
-export function curtain(card, from, to, p) {
-  drop(card);
-  if (from === to || !canAnimate(card)) { p.done(); return; }
-  const keep = { ...TIMING, fill: 'forwards' }; // until done() has changed the layout to match
-  const x = (e, sign) => `translate3d(${sign * (1 - e) * p.extra}px,0,0)`;
-  const s = (e) => `scale(${(p.wide - (1 - e) * p.extra) / (p.picWidth || p.wide)})`;
-  const go = (el, f) => el.animate([{ transform: f(from) }, { transform: f(to) }], keep);
-  const anims = [go(p.frame, (e) => x(e, -1)), go(p.art, (e) => x(e, 1)), ...p.edges.map((el) => go(el, (e) => x(e, -1)))];
-  if (p.pic) anims.push(go(p.pic, s));
-  const me = { anims, from, to };
-  curtains.set(card, me);
-  anims[0].onfinish = () => {
-    if (curtains.get(card) !== me) return;
-    curtains.delete(card);
-    p.done();
-    anims.forEach((a) => a.cancel());
-  };
 }

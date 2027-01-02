@@ -7,55 +7,61 @@
 .home-track > .section-page { flex: none; min-height: 0; }
 .home { padding-bottom: calc(48 * var(--u)); }
 .home-row { position: relative; contain: layout paint style; }
-.strip-view { position: relative; overflow: hidden; }
+/* (the 2px between a strip and the next row: touching, the browser would draw every title below on a sheet of their own over the rows) */
+.strip-view { position: relative; overflow: hidden; margin-bottom: 2px; }
 /* The cards on screen and the next few, each put in its place by js/ui/strip.js; the row is as
    high as its cards (picture, title, and a line under it if any card has one) without asking them. */
-.home .strip { --line: 0; position: relative; width: 100%; height: calc((74.4 + var(--art) + var(--line)) * var(--u)); will-change: transform; }
-.home .strip.poster { --art: 294; }
-.home .strip.channel { --art: 124; }
-.home .strip.landscape { --art: 169; }
-.home .strip.lines { --line: 20.1; }
-.home .card { position: absolute; left: 0; top: calc(22 * var(--u)); transition: none; }
+.home-row { --line: 0; }
+.home-row.poster { --art: 294; --big: 523; }
+.home-row.channel { --art: 124; }
+.home-row.landscape { --art: 169; --big: 300; }
+.home-row.lines { --line: 20.1; }
+.home-row.room { padding-bottom: calc(116 * var(--u)); } /* for the details under the big card */
+.home .strip { position: relative; width: 100%; height: calc((74.4 + var(--art) + var(--line)) * var(--u) - 2px); will-change: transform; }
+.home .strip .after { position: absolute; top: 0; height: 100%; will-change: transform; }
+.ground { position: absolute; left: 0; top: 0; height: 100%; touch-action: none; } /* (this has the browser count its area, though there's nothing to draw) */
+.home .card { position: absolute; transform: none !important; top: calc(22 * var(--u)); transition: none; }
+.home .card.under { opacity: 0; } /* the big card stands for it */
+.home.bigs .card:not(.channel) .art::after { opacity: 0; } /* ... and has the outline */
 .home-empty { margin: 0; padding-top: calc(80 * var(--u)); font-size: calc(18 * var(--u)); color: var(--text2); text-align: center; white-space: pre-line; line-height: var(--lh); }
 .home-empty[hidden] { display: none; }
 
-/* Home, Netflix-size posters; the one you're on widens to 16:9 (294u x 16/9). It's laid out wide at
-   once, and js/ui/mover.js uncovers it (.frame) as the cards beside it glide out of its way. Going back
-   (.peek-out) it keeps its wide picture, out of the row's way, until it has been covered up again. */
-:root { --peek-w: 523; }
-.home .card.poster, .home .card.poster .frame, .home .card.poster .art { width: calc(196 * var(--u)); }
-.home .card.poster .frame { display: block; position: relative; }
-.home .card.poster .art { height: calc(294 * var(--u)); }
-.home .card.poster.peek, .home .card.poster.peek .frame, .home .card.poster.peek .art,
-.home .card.poster.peek-out .frame, .home .card.poster.peek-out .art { width: calc(var(--peek-w) * var(--u)); }
-.home .card.poster.peek .frame, .home .card.poster.peek-out .frame { overflow: hidden; border-radius: var(--r-card); }
+/* Home, Netflix-size posters */
+.home .card.poster .art { width: calc(196 * var(--u)); height: calc(294 * var(--u)); }
 .home .card.poster .title, .home .card.poster .sub { width: 0; min-width: 100%; }
-/* widened: the poster fills the whole card (cropped), so there's a picture in all of it from the first
-   moment; the wide one fades in over it. It's the plain card's picture scaled up from its left edge, as
-   it grows with the card; if it's still all there is once the card has opened, it's drawn that big (.crisp). */
-.home .card.poster.peek .art > img:first-child, .home .card.poster.peek-out .art > img:first-child {
-  width: calc(196 * var(--u)); transform: scale(calc(var(--peek-w) / 196)); transform-origin: 0 50%;
+
+/* The card you're on: a big 16:9 one over the row's first place (js/ui/big-card.js). It hangs from where the strip ends. */
+.big { position: absolute; left: 90px; /* 64u, on a whole pixel as the cards are */ width: calc(var(--big) * var(--u)); --foot: calc((52.4 + var(--line)) * var(--u)); }
+.big .art {
+  position: absolute; left: 0; bottom: var(--foot); width: 100%; height: calc(var(--art) * var(--u)); border-radius: var(--r-card);
 }
-.home .card.poster.peek .art.crisp > img:first-child {
-  position: absolute; left: 0; width: 100%; height: calc(var(--peek-w) * 1.5 * var(--u)); top: calc((294 - var(--peek-w) * 1.5) / 2 * var(--u)); transform: none;
+/* what's in it: a layer of its own, drawn once, that fades in over the last */
+.big .face {
+  position: absolute; inset: 0; overflow: hidden; border-radius: inherit; will-change: opacity;
+  background: var(--pane); box-shadow: var(--edge);
 }
-/* What moves or fades in a widened card stays a layer for as long as it's wide, so its parts are drawn
-   once each, and nothing is drawn again when the move is over. (.frame does the clipping for .art.) */
-.home .card.poster.peek .frame, .home .card.poster.peek .art, .home .card.poster.peek .art > img:first-child, .home .card.peek .watched-badge,
-.home .card.poster.peek-out .frame, .home .card.poster.peek-out .art, .home .card.poster.peek-out .art > img:first-child, .home .card.peek-out .watched-badge { will-change: transform; }
-.home .card.poster.peek .art, .home .card.poster.peek-out .art { overflow: visible; }
-.home .card .peek-back, .home .card .peek-logo { will-change: opacity; }
-/* the outline's right-hand side, which goes along as the card grows (the rest of it is .art's own) */
-.home .card .art .edge {
-  position: absolute; z-index: 1; top: 0; bottom: 0; right: 0; width: calc(20 * var(--u)); opacity: 0; will-change: transform; pointer-events: none;
-  border: var(--ring-w) solid var(--ring); border-left: 0; border-radius: 0 var(--r-card) var(--r-card) 0;
+.big .face::after { content: ''; position: absolute; inset: 0; border-radius: inherit; border: var(--ring-w) solid var(--ring); }
+.big .pic { display: block; position: relative; width: 100%; height: 100%; object-fit: cover; }
+.big .logo {
+  position: absolute; inset: 0; display: flex; align-items: flex-end; justify-content: flex-start; padding: calc(14 * var(--u));
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.7), rgba(0, 0, 0, 0) 60%);
 }
-.home .card:focus .art .edge, .home .card.keep-focus .art .edge { opacity: 1; }
+.big .logo img { max-width: 55%; max-height: 38%; object-fit: contain; object-position: left bottom; }
+/* playing: see-through but for the logo, once the decoder has had a moment to draw its first picture
+   (LOGO_FADE_DELAY_MS, LOGO_FADE_MS in live-preview.js) */
+.big .pv-through .face { background: transparent; box-shadow: none; }
+.big .pv-through .pic { opacity: 0; transition: opacity 250ms linear 250ms; }
+/* (the see-through ground makes it one layer: see .ground) */
+.big .words {
+  position: absolute; left: 0; top: calc(-1 * var(--foot)); width: calc(760 * var(--u)); height: calc(var(--foot) + 106 * var(--u));
+  touch-action: none; will-change: opacity;
+}
+.big .title, .big .sub { display: block; width: calc(var(--big) * var(--u)); white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.big .title { font-size: calc(16 * var(--u)); font-weight: 500; color: var(--text); padding: calc(12 * var(--u)) 0 0 calc(2 * var(--u)); }
+.big .sub { font-size: calc(14 * var(--u)); color: var(--text2); padding: calc(4 * var(--u)) 0 0 calc(2 * var(--u)); }
 
 /* what the card you're on is: "Series · Thriller · 2026 · 2 Seasons (15)" and the summary */
-.row-info { padding: 0 calc(64 * var(--u)) calc(10 * var(--u)); animation: ri-in 220ms ease; will-change: opacity; }
-.row-info[hidden] { display: none; }
-@keyframes ri-in { from { opacity: 0; } to { opacity: 1; } }
+.row-info { position: absolute; left: 0; top: var(--foot); width: 100%; }
 .ri-meta { display: flex; align-items: center; gap: calc(12 * var(--u)); font-size: calc(17 * var(--u)); font-weight: 600; color: var(--text); white-space: pre; }
 .ri-cert {
   display: inline-flex; align-items: center; justify-content: center;
@@ -68,12 +74,10 @@
 .ri-cert.c15 { background: #E7378F; }
 .ri-cert.c18, .ri-cert.cR18 { background: #E21D2B; }
 .ri-sum {
-  margin: calc(6 * var(--u)) 0 0; max-width: calc(760 * var(--u));
-  font-size: calc(17 * var(--u)); line-height: 1.3; color: var(--text2);
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  margin: calc(6 * var(--u)) 0 0;
+  font-size: calc(17 * var(--u)); line-height: 1.3; color: var(--text);
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
 }
 
 /* a big soft shadow redrawn on every frame is what stutters: it's simply there, or not */
 .home .card .art { transition: none; }
-.row-info.room { visibility: hidden; min-height: calc(92 * var(--u)); }
-.row-info { min-height: calc(92 * var(--u)); }

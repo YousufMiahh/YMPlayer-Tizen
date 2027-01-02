@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// A film strip of the Home card widening: every frame the browser draws after a press, with TMDB's
+// A film strip of Home's big card: every frame the browser draws after a press, with TMDB's
 // pictures held back by so many ms. First resting on each card, then moving on before the next
 // one's picture can have been got ready ("cold"). BARE=1 paints the empty card bright green and the
 // row behind the cards bright magenta, so an empty place shows in the frames at once.
@@ -24,7 +24,7 @@ for (const delay of delays.length ? delays : [0, 300, 1500]) {
   await wait(1500);
   await ctx.route(/image\.tmdb\.org/, hold); const asked = new Map();
   page.on('request', (r) => { if (r.url().includes('/w780/')) asked.set(r.url(), (asked.get(r.url()) || 0) + 1); });
-  if (process.env.BARE) await page.addStyleTag({ content: '.home .card .art:not(.pv-through) { background: #0f0 !important; box-shadow: none !important; } .strip-view { background: #f0f; }' });
+  if (process.env.BARE) await page.addStyleTag({ content: '.home .card .art, .big .art:not(.pv-through) .face { background: #0f0 !important; box-shadow: none !important; } .strip-view { background: #f0f; }' });
   const cdp = await ctx.newCDPSession(page);
   const dir = `${out}/${delay}`; mkdirSync(dir, { recursive: true });
   let t0 = 0; let n = 0; let what = '';
@@ -35,7 +35,7 @@ for (const delay of delays.length ? delays : [0, 300, 1500]) {
   });
   await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 85, maxWidth: 960, maxHeight: 540, everyNthFrame: 1 });
   const film = async (name, k, ms) => { what = name; n = 0; t0 = Date.now(); await page.keyboard.press(k); await wait(ms); };
-  for (const [i, k] of ['ArrowRight', 'ArrowRight', 'ArrowLeft', 'ArrowDown'].entries()) await film(`${i + 1}${k.slice(5)}`, k, delay + 1200);
+  for (const [i, k] of ['ArrowRight', 'ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp'].entries()) await film(`${i + 1}${k.slice(5)}`, k, delay + 1200);
   for (let i = 0; i < 5; i++) await film(`cold${i}`, 'ArrowRight', 280);
   await film('coldlast', 'ArrowRight', delay + 900);
   console.log(`held back ${delay} ms: ${asked.size} wide pictures asked for`);

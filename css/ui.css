@@ -100,7 +100,7 @@ body.video-on #backdrop { display: none; }
 .card.landscape .art { width: calc(300 * var(--u)); height: calc(169 * var(--u)); }
 .card .art img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .card.channel .art img { object-fit: contain; padding: calc(22 * var(--u)); }
-.card .art .initials {
+.card .art .initials, .big .initials {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   font-size: calc(30 * var(--u)); font-weight: 700; letter-spacing: -0.02em; color: var(--text3);
 }
@@ -108,8 +108,8 @@ body.video-on #backdrop { display: none; }
   content: ''; position: absolute; inset: 0; border-radius: inherit;
   border: var(--ring-w) solid var(--ring); opacity: 0; pointer-events: none;
 }
-.card .progress { position: absolute; left: calc(12 * var(--u)); right: calc(12 * var(--u)); bottom: calc(12 * var(--u)); height: calc(5 * var(--u)); border-radius: calc(3 * var(--u)); background: var(--progress-track); overflow: hidden; }
-.card .progress > i { display: block; height: 100%; background: #fff; border-radius: calc(3 * var(--u)); }
+.card .progress, .big .progress { position: absolute; left: calc(12 * var(--u)); right: calc(12 * var(--u)); bottom: calc(12 * var(--u)); height: calc(5 * var(--u)); border-radius: calc(3 * var(--u)); background: var(--progress-track); overflow: hidden; }
+.card .progress > i, .big .progress > i { display: block; height: 100%; background: #fff; border-radius: calc(3 * var(--u)); }
 .card .title {
   display: block; font-size: calc(16 * var(--u)); font-weight: 500; color: var(--text2);
   padding: calc(12 * var(--u)) 0 0 calc(2 * var(--u));
@@ -407,7 +407,7 @@ html.light .coach-card { background: #FFFFFF; }
   background: rgba(255, 255, 255, 0.949); color: #000000;
   font-size: calc(15 * var(--u)); font-weight: 600; line-height: 1;
 }
-.card .watched-badge { top: calc(10 * var(--u)); right: calc(10 * var(--u)); width: calc(28 * var(--u)); height: calc(28 * var(--u)); }
+.card .watched-badge, .big .watched-badge { top: calc(10 * var(--u)); right: calc(10 * var(--u)); width: calc(28 * var(--u)); height: calc(28 * var(--u)); }
 
 /* ---------------------------------------------------------------- the search keyboard (KeyPad) */
 .keypad { display: flex; flex-direction: column; gap: calc(6 * var(--u)); }
@@ -422,27 +422,6 @@ html.light .coach-card { background: #FFFFFF; }
 }
 .kp-wide { font-size: calc(17 * var(--u)); }
 .kp-key:focus { background: var(--focus-bg); color: var(--on-focus); }
-
-/* Home: the widened card's TMDB backdrop and the title's logo over it (see-through where it
-   plays, so the preview shows behind the logo) */
-.card .art .peek-back {
-  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
-  opacity: 0; transition: opacity 240ms ease;
-}
-.card .art .peek-back.shown { opacity: 1; }
-/* playing: the picture on top goes once the decoder has had a moment to draw its first one
-   (LOGO_FADE_DELAY_MS, LOGO_FADE_MS in live-preview.js). The poster under it doesn't show on the way. */
-.card .art.pv-through { background: transparent; }
-.card .art.pv-through:not(.has-wide) > img:first-child, .card .art.pv-through .peek-back { opacity: 0; transition: opacity 250ms linear 250ms; }
-.card .art.pv-through.has-wide > img:first-child { visibility: hidden; }
-.card .art .peek-logo {
-  position: absolute; inset: 0; display: flex; align-items: flex-end; justify-content: flex-start;
-  padding: calc(14 * var(--u)); box-sizing: border-box; pointer-events: none;
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.7), rgba(0, 0, 0, 0) 60%);
-  opacity: 0; transition: opacity 260ms ease;
-}
-.card .art .peek-logo.shown { opacity: 1; }
-.card .art .peek-logo img { max-width: 55%; max-height: 38%; object-fit: contain; object-position: left bottom; }
 
 /* a picture still being looked for, or not found anywhere: nothing there, not an empty frame */
 .rc-logo img:not([src]), .g-logo img:not([src]) { display: none; }

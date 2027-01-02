@@ -10,14 +10,14 @@ await page.evaluate(() => { const a = webapis.avplay; const set = a.setListener;
 await wait(2500);
 for (let i = 0; i < 4; i++) { await page.keyboard.press('ArrowDown'); await wait(500); }
 await page.keyboard.press('ArrowRight'); await wait(2600);
-const state = () => page.evaluate(() => { const c = document.activeElement; const b = c.querySelector('.art').getBoundingClientRect(); return { on: document.documentElement.classList.contains('preview-on'), playing: c.classList.contains('peek-playing'), peek: c.classList.contains('peek'), box: [b.left, b.top, b.width, b.height].map(Math.round), rect: window.__r, key: c.dataset.key, back: getComputedStyle(c.querySelector('.peek-back')).opacity, poster: getComputedStyle(c.querySelector('.art img')).opacity }; });
+const state = () => page.evaluate(() => { const c = document.activeElement; const big = document.querySelector('.big'); const b = big.querySelector('.art').getBoundingClientRect(); return { on: document.documentElement.classList.contains('preview-on'), playing: big.classList.contains('playing'), box: [b.left, b.top, b.width, b.height].map(Math.round), rect: window.__r, key: c.dataset.key, back: getComputedStyle(big.querySelector('.pic')).opacity, poster: getComputedStyle(c).opacity }; });
 const a = await state();
-ok('preview playing', a.on && a.playing, JSON.stringify(a));
+ok('preview playing, nothing over it', a.on && a.playing && a.back === '0' && a.poster === '0', JSON.stringify(a));
 ok('video sits in the card', a.rect && a.rect.every((v, i) => Math.abs(v - a.box[i]) <= 1), `${a.rect} / ${a.box}`);
 if (process.argv[2]) await page.screenshot({ path: process.argv[2] });
 await page.evaluate(() => window.__l.onstreamcompleted()); await wait(700);
 const b = await state();
-ok('at the end: picture back, same card, still wide', !b.on && !b.playing && b.peek && b.key === a.key && b.back === '1', JSON.stringify(b));
+ok('at the end: picture back, same card, still wide', !b.on && !b.playing && b.key === a.key && b.back === '1', JSON.stringify(b));
 await page.keyboard.press('ArrowRight'); await wait(2600); ok('the next one plays', (await state()).playing);
 await page.evaluate(() => window.__l.onerror('PLAYER_ERROR_CONNECTION_FAILED')); await wait(700);
 ok('a stream that drops: picture back', !(await state()).on);

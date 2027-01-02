@@ -14,21 +14,25 @@ const look = () => page.evaluate(() => {
   if (!f || f === document.body) return { lost: true };
   const sec = f.closest('.home-row');
   if (!sec) return { bar: true, tab: f.dataset.tab, top: r(document.querySelector('.topbar')).t };
-  const info = sec.querySelector('.row-info');
-  return { row: sec.dataset.title, i: Number(f.dataset.tile), n: sec.querySelectorAll('.card').length, title: r(sec.querySelector('.shelf-title')), art: r(f.querySelector('.art')), card: r(f),
-    info: info.hidden ? null : r(info), infoText: info.textContent.slice(0, 60), peek: f.classList.contains('peek'), poster: f.classList.contains('poster'),
-    shift: getComputedStyle(f).transform, infos: [...document.querySelectorAll('.row-info')].filter((x) => !x.hidden).length };
+  const info = sec.querySelector('.row-info'); const big = sec.querySelector('.big'); const all = [...document.querySelectorAll('.big')];
+  return { row: sec.dataset.title, i: Number(f.dataset.tile), n: sec.querySelectorAll('.card').length, head: r(sec.querySelector('.shelf-title')), art: r((big || f).querySelector('.art')), card: r(f),
+    info: info ? r(info) : null, infoText: info ? info.textContent.slice(0, 60) : '', film: !f.classList.contains('channel'), poster: f.classList.contains('poster'),
+    under: getComputedStyle(f).opacity === '0', unders: document.querySelectorAll('.card.under').length, bigs: all.length, faces: big ? big.querySelectorAll('.face').length : 0, title: f.querySelector('.title').textContent === (big || f).querySelector('.title').textContent,
+    pic: !!big && [...big.querySelectorAll('.pic')].every((i) => i.naturalWidth > 0) && !!big.querySelector('.pic'), rooms: document.querySelectorAll('.home-row.room').length,
+    infos: document.querySelectorAll('.row-info').length };
 });
 const check = (what, s) => {
   const p = [];
   if (s.lost) p.push('focus lost');
   if (s.row) {
-    if (s.title.t < -1) p.push(`title cut off (${Math.round(s.title.t)})`);
+    if (s.head.t < -1) p.push(`title cut off (${Math.round(s.head.t)})`);
     if ((s.info || s.card).b > 1081) p.push(`bottom cut off (${Math.round((s.info || s.card).b)})`);
     if (s.i > 0 && s.art.l < 80) p.push(`left edge ${Math.round(s.art.l)}`);
     if (s.i < s.n - 1 && s.art.r > (s.poster ? 1840 : 1850)) p.push(`right edge ${Math.round(s.art.r)}`);
     if (s.art.l < 0 || s.art.r > 1920) p.push('card off the side');
-    if (s.poster && !s.peek) p.push('not widened');
+    if (s.film && (!s.under || s.bigs !== 1 || s.faces !== 1 || !s.title || !s.pic)) p.push(`big card: ${s.bigs}, ${s.faces} pictures${s.under ? '' : ', poster showing too'}${s.title ? '' : ', wrong title'}${s.pic ? '' : ', no picture'}`);
+    if (s.film && (Math.abs(s.art.l - 90) > 1 || Math.abs(s.art.w - (s.poster ? 732 : 420)) > 1)) p.push(`big card at ${s.art.l}, ${s.art.w} wide`);
+    if (s.unders > (s.film ? 1 : 0) || s.rooms > 1 || (!s.film && s.bigs)) p.push('left behind in another row');
     if (s.infos > 1) p.push(`${s.infos} rows of details showing`);
   }
   if (s.bar && Math.abs(s.top) > 1) p.push(`top bar at ${Math.round(s.top)}`);
