@@ -28,7 +28,7 @@ await page.addInitScript((look) => {
         const i = c.querySelector('.art img'); cards++;
         if (i && i.complete && i.naturalWidth) there++; else miss.push(c.closest('.home-row').dataset.row);
       }
-      w.__seen.push([Math.round(performance.now() - w.__put), document.querySelectorAll('.home-row').length, cards, there, document.querySelector('.peek .peek-back.shown') ? 1 : 0, document.querySelector('.row-info:not([hidden]) .ri-meta') ? 1 : 0]);
+      w.__seen.push([Math.round(performance.now() - w.__put), document.querySelectorAll('.home-row').length, cards, there, document.querySelector('.big .pic') ? 1 : 0, document.querySelector('.row-info .ri-meta') ? 1 : 0]);
       if (performance.now() - w.__put < 3500) requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);
