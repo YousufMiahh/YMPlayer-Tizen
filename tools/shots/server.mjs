@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import * as fx from './fixtures.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const ROOT = process.env.APP || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'); // APP=dir: another copy of the app, to compare with
 export const USER = 'demo';
 export const PASS = 'demo';
 
