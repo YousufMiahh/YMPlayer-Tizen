@@ -7,6 +7,7 @@ export const FADE_MS = 180;
 /**
  * @param list   scrolling container holding the rows (made position:relative)
  * @param opts.rows  selector for the rows (default '.row-cell')
+ * @param opts.timing  () => the transition it glides with, to keep in step with a list that scrolls (vlist.js)
  * @returns {{ update(row?), hide(), refresh(), destroy(), state() }}
  */
 export function createGlider(list, opts = {}) {
@@ -25,7 +26,7 @@ export function createGlider(list, opts = {}) {
     pill.style.width = `${row.offsetWidth}px`;
     pill.style.height = `${row.offsetHeight}px`;
     pill.style.transition = glide
-      ? `transform ${GLIDE_MS}ms var(--ease-out), opacity ${FADE_MS}ms linear`
+      ? `${(opts.timing && opts.timing()) || `transform ${GLIDE_MS}ms var(--ease-out)`}, opacity ${FADE_MS}ms linear`
       : `opacity ${FADE_MS}ms linear`;
     pill.style.transform = `translateY(${top}px)`;
     y = top;

@@ -16,8 +16,10 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 6) => { for (let i = 0; i < n; i++) await tick(); };
 const rowKeys = () => [...root.querySelectorAll('.home-row')].map((r) => r.dataset.row);
 const titles = () => [...root.querySelectorAll('.home-row .shelf-title')].map((h) => h.firstChild.textContent);
-const ids = (k) => [...root.querySelectorAll(`.home-row[data-row="${k}"] [data-tile]`)].map((t) => t.dataset.item);
-const card = (k, i = 0) => root.querySelectorAll(`.home-row[data-row="${k}"] [data-tile]`)[i];
+const row = (k) => root.querySelector(`.home-row[data-row="${k}"]`);
+const ids = (k) => (row(k) ? row(k)._row.items.map((it) => it.id) : []);
+/** (Only the cards near the one you're on are on the page: this one is put there if it isn't.) */
+const card = (k, i = 0) => row(k)._strip.card(i);
 const stub = () => ({ mount() {}, unmount() {} });
 const key = (keyCode, type = 'keydown', extra = {}) => {
   const e = new KeyboardEvent(type, { keyCode, bubbles: true, cancelable: true, ...extra });

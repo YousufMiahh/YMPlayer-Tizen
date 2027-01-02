@@ -59,6 +59,51 @@ export async function seed(page, url, coach = null, extra = {}) {
     const repo = await import('/js/repo.js');
     await repo.refreshAll();
   }, data);
+  if (process.env.BIG) await seedYears(page, url);
+}
+
+/**
+ * BIG=1: storage as it is after years of use, written straight in: hundreds of favourites, thousands of things
+ * watched and resume points, a full history, the new-episode notes, hidden categories and TMDB look-ups.
+ */
+async function seedYears(page, url) {
+  await page.evaluate(async (origin) => {
+    const repo = await import('/js/repo.js');
+    const [live, movies, series] = [await repo.streams('live'), await repo.streams('movie'), await repo.streams('series')];
+    const put = (k, v) => localStorage.setItem(k, typeof v === 'string' ? v : JSON.stringify(v));
+    const some = (l, n, step) => Array.from({ length: n }, (_, i) => l[(600 + i * step) % l.length]);
+    const more = (k, list, max = 1e9) => put(k, [...JSON.parse(localStorage.getItem(k) || '[]'), ...list].slice(0, max));
+    const ep = (s, n) => ({ type: 'episode', id: `${s.id}${n}`, name: `Episode ${n}`, num: String(n), ext: 'mp4', season: 1, parentId: s.id, parentName: s.name, parentIcon: s.icon, plot: 'Things take an unexpected turn when an old friend comes back to town.' });
+    more('fav_live', some(live, 120, 97)); more('fav_movie', some(movies, 250, 131)); more('fav_series', some(series, 150, 61));
+    const seen = some(series, 300, 29);
+    more('watched', [...some(movies, 900, 41).map((m) => `movie:${m.id}`), ...seen.flatMap((s) => Array.from({ length: 12 }, (_, i) => `episode:${s.id}${i + 1}`))]);
+    some(movies, 700, 53).forEach((m, i) => { put(`pos_movie:${m.id}`, String(400000 + i * 1000)); put(`dur_movie:${m.id}`, '6000000'); });
+    seen.forEach((s) => { for (let i = 1; i < 5; i++) { put(`pos_episode:${s.id}9${i}`, '500000'); put(`dur_episode:${s.id}9${i}`, '2700000'); } });
+    more('hist_vod', seen.slice(0, 40).map((s) => ep(s, 3)), 40); more('hist_live', some(live, 40, 11), 40);
+    const now = Math.floor(Date.now() / 1000);
+    put('neweps', Object.fromEntries(some(series, 190, 61).map((s, i) => [s.id, { b: 100008, t: 100010, f: now - 86400 * (i % 30), m: 1, c: now, n: [`${s.id}9`, `${s.id}10`] }])));
+    put('hide_cat_movie', ['215', '216', '217']); put('hide_cat_live', ['117']); put('hide_tags', ['AR', 'TR']);
+    const text = 'A long enough summary to fill two lines of text under the row, so the layout is the real one. '.repeat(3);
+    some(movies, 700, 17).forEach((m, i) => { put(`tmdb_details:movie:${90000 + i}`, { at: Date.now(), d: { genres: ['Drama', 'Crime'], date: '2021-01-01', seasons: 0, runtime: 118, overview: text, logo: null, backdrop: '/x.jpg', cert: '15' } }); put(`tmdb_movie:${m.name.toLowerCase()}:2020`, String(90000 + i)); });
+    for (let i = 0; i < 60; i++) put(`tmdb_season:${i}:1`, { at: Date.now(), d: { overview: text, episodes: Object.fromEntries(Array.from({ length: 10 }, (_, e) => [e + 1, { name: `Ep ${e}`, overview: text, still: `${origin}/s.jpg` }])) } });
+  }, url);
+}
+
+/** The sync server, in memory (the real one is never asked from here). @returns a handler for a Playwright route, or false if it isn't for sync. */
+export function fakeSync() {
+  const rows = new Map();
+  return (route, u) => {
+    const fn = u.pathname.split('/').pop();
+    if (fn !== 'ym_sync_get' && fn !== 'ym_sync_put') return false;
+    const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
+    if (route.request().method() === 'OPTIONS') { route.fulfill({ status: 204, headers }); return true; }
+    const b = route.request().postDataJSON(); const r = rows.get(b.p_id); let out;
+    if (fn === 'ym_sync_get') out = r ? [r] : [];
+    else if ((r ? r.version : 0) !== b.p_version) out = null;
+    else { out = b.p_version + 1; rows.set(b.p_id, { data: b.p_data, version: out }); }
+    route.fulfill({ contentType: 'application/json', headers, body: JSON.stringify(out) });
+    return true;
+  };
 }
 
 /** A brand-new account whose provider has nothing in it (saved, so launch lands on Home). */

@@ -61,14 +61,12 @@ html.light {
 }
 .card.landscape .new-badge { left: calc(12 * var(--u)); top: calc(12 * var(--u)); bottom: auto; transform: none; }
 .poster-cell .new-badge { font-size: calc(12 * var(--u)); }
-.card.peek .new-badge { display: none; } /* it's in the line under the card meanwhile */
+.card.peek .new-badge, .card.peek-out .new-badge { display: none; } /* it's in the line under the card meanwhile */
 .ri-meta .new-badge { position: static; transform: none; }
 
 /* Home, like Netflix: the card you're on is always in the first place, the outline says which it is */
-.home .strip { gap: calc(var(--card-gap) * var(--u)); }
-.home .card:focus, .home .card.keep-focus { transform: none; }
 .home .card .art, .home .card:focus .art, .home .card.keep-focus .art, .home .card.poster.peek .art { box-shadow: var(--edge); }
-html.preview-on .home .card.peek-playing .art { box-shadow: none; }
+.home .card.peek .art.pv-through, .home .card.poster.peek .art.pv-through { box-shadow: none; }
 .home .shelf-title, .search .shelf-title { color: var(--text); }
 .row-info, .row-info.room { min-height: calc(116 * var(--u)); }
 .ri-sum { color: var(--text); -webkit-line-clamp: 3; }

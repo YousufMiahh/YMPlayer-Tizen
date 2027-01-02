@@ -11,6 +11,7 @@ import * as api from './api.js';
 import * as store from './store.js';
 import { LIVE, MOVIE, SERIES } from './item.js';
 import { normalize } from './url.js';
+import { work } from './quiet.js';
 
 export const TYPES = [LIVE, MOVIE, SERIES];
 
@@ -37,6 +38,9 @@ export function memoryBackend() {
 }
 
 const MANIFEST = 'lib_saved';
+/** Long lists are saved in parts this long (record = {parts}, then record#0, #1…): handing over or taking back tens of
+ * thousands in one go stops everything for a good half second. All in one transaction, so it's the whole list or none. */
+export const PART = 400;
 
 /**
  * IndexedDB backend. The names of the saved records are mirrored in localStorage ("lib_saved") so
@@ -84,21 +88,48 @@ export function idbBackend(idb = globalThis.indexedDB, name = 'ymplayer-library'
       const m = await ready();
       if (m) return m.get(k);
       if (!saved.has(k)) return undefined;
-      const v = await run('readonly', (os) => os.get(k));
+      let v;
+      await run('readonly', (os) => {
+        const head = os.get(k);
+        head.onsuccess = () => {
+          v = head.result;
+          if (!v || !(v.parts >= 0)) return; // short, or saved by an earlier version
+          const n = v.parts; v = []; const list = v;
+          for (let i = 0; i < n; i++) {
+            const r = os.get(`${k}#${i}`); // (they come back in order, each in a turn of its own)
+            r.onsuccess = () => { const p = r.result; if (!Array.isArray(p)) { v = undefined; return; } for (const it of p) list.push(it); };
+          }
+        };
+      });
       if (v === undefined) { saved.delete(k); persist(); } // cleared behind our back
       return v;
     },
     async put(k, v) {
       const m = await ready();
       if (m) { await m.put(k, v); return; }
-      await run('readwrite', (os) => os.put(v, k));
+      const parts = Array.isArray(v) && v.length > PART ? Math.ceil(v.length / PART) : 0;
+      await run('readwrite', (os) => {
+        const old = os.get(k);
+        old.onsuccess = () => {
+          for (let i = parts; i < ((old.result && old.result.parts) || 0); i++) os.delete(`${k}#${i}`); // it was longer last time
+          if (!parts) { os.put(v, k); return; }
+          const next = (i) => { // each once the last is in, so the remote gets its turn in between
+            if (i === parts) { os.put({ parts }, k); return; }
+            os.put(v.slice(i * PART, (i + 1) * PART), `${k}#${i}`).onsuccess = () => next(i + 1);
+          };
+          next(0);
+        };
+      });
       saved.add(k); persist();
     },
     async del(k) {
       const m = await ready();
       if (m) { await m.del(k); return; }
       saved.delete(k); persist();
-      await run('readwrite', (os) => os.delete(k));
+      await run('readwrite', (os) => {
+        const old = os.get(k);
+        old.onsuccess = () => { for (let i = 0; i < ((old.result && old.result.parts) || 0); i++) os.delete(`${k}#${i}`); os.delete(k); };
+      });
     },
   };
 }
@@ -118,7 +149,8 @@ function disk() {
 const LISTS = new Map(); // "type|cat" ("type|*" = everything) -> Item[]
 const CATS = new Map(); // type -> category Item[]
 const IDS = new Map(); // type -> Map(id -> Item), built on first use
-const RECENT = new Map(); // type -> Item[] newest first, built on first use
+const RECENT = new Map(); // type -> { n, list }: the newest n, built on first use
+const BYCAT = new Map(); // type -> Map(category -> Item[]), made ready in quiet moments
 const inflight = new Map(); // one download/read per key at a time (Repo.lock)
 const downloads = new Map(); // "account|type" -> running downloadType promise
 let account = null;
@@ -138,7 +170,7 @@ const file = (type, kind) => fileFor(accountKey(), type, kind);
 export const fileName = (type, kind) => file(type, kind);
 
 function dropMemory() {
-  LISTS.clear(); CATS.clear(); IDS.clear(); RECENT.clear(); inflight.clear();
+  LISTS.clear(); CATS.clear(); IDS.clear(); RECENT.clear(); BYCAT.clear(); inflight.clear();
   generation++;
 }
 
@@ -176,7 +208,7 @@ async function writeFile(f, list) {
 
 function forgetType(type) {
   for (const k of [...LISTS.keys()]) if (k.startsWith(`${type}|`)) LISTS.delete(k);
-  IDS.delete(type); RECENT.delete(type);
+  IDS.delete(type); RECENT.delete(type); BYCAT.delete(type);
 }
 
 function notifyUpdated() {
@@ -206,6 +238,19 @@ export async function categories(type) {
   });
 }
 
+/** Sorts a list into its categories while nothing else is going on, so that opening one needn't look through everything. */
+async function sortOut(type, list) {
+  if (list.length <= PART) return;
+  const m = new Map(); const w = work(); const current = () => LISTS.get(`${type}|*`) === list;
+  await w.next();
+  for (let i = 0; i < list.length; i++) {
+    const c = list[i].categoryId; const l = m.get(c);
+    if (l) l.push(list[i]); else m.set(c, [list[i]]);
+    if (i % 200 === 0 && w.over()) { await w.next(); if (!current()) return; }
+  }
+  if (current()) BYCAT.set(type, m);
+}
+
 /** Whole library of one type: memory -> saved copy -> provider. Only one download per type at a time. */
 function all(type) {
   return lock(type, async (gen) => {
@@ -226,7 +271,7 @@ function all(type) {
       list = await api.streams(type, null);
       await writeFile(f, list);
     }
-    if (gen === generation) { forgetType(type); LISTS.set(key, list); }
+    if (gen === generation) { forgetType(type); LISTS.set(key, list); sortOut(type, list); }
     return list;
   });
 }
@@ -250,7 +295,8 @@ export async function streams(type, cat = null) {
   let l;
   if (everything) {
     const id = String(cat);
-    l = everything.filter((it) => it.categoryId === id);
+    const sorted = BYCAT.get(type);
+    l = sorted ? sorted.get(id) || [] : everything.filter((it) => it.categoryId === id);
   } else {
     l = await api.streams(type, cat); // first ever visit and no full list yet: just this category
   }
@@ -279,12 +325,25 @@ export function byId(type, id) {
 /** Newest first by the provider's "added" time (series: last_modified). */
 export async function recentlyAdded(type, n) {
   const l = await streams(type, null);
-  let sorted = RECENT.get(type);
-  if (!sorted || LISTS.get(`${type}|*`) !== l) {
-    sorted = [...l].sort((a, b) => (Number(b.added) || 0) - (Number(a.added) || 0));
-    if (LISTS.get(`${type}|*`) === l) RECENT.set(type, sorted);
+  const have = RECENT.get(type); const now = () => LISTS.get(`${type}|*`) === l;
+  if (have && now() && (have.n >= n || have.list.length < have.n)) return have.list.slice(0, n);
+  const list = await newest(l, n);
+  if (now()) RECENT.set(type, { n, list });
+  return list.slice();
+}
+
+/** The first n of [...l].sort(newest first), without putting tens of thousands in order: only the best so far are kept. */
+export async function newest(l, n) {
+  if (!(n > 0)) return [];
+  const w = work({ hurry: true }); const order = (a, b) => (b.a - a.a) || (a.i - b.i);
+  let best = []; let floor = -Infinity; const most = Math.max(4 * n, 200);
+  for (let i = 0; i < l.length; i++) {
+    const a = Number(l[i].added) || 0;
+    if (a > floor) best.push({ a, i, it: l[i] }); // (as new as the last kept isn't enough: that one came first)
+    if (best.length >= most) { best.sort(order); best = best.slice(0, n); floor = best[n - 1].a; }
+    if (i % 200 === 0 && w.over()) await w.next();
   }
-  return sorted.slice(0, Math.min(n, sorted.length));
+  return best.sort(order).slice(0, n).map((x) => x.it);
 }
 
 /** Forget the in-memory copy (the saved copy stays until the next refresh). */
@@ -324,39 +383,41 @@ export function setOnUpdated(fn) { onUpdated = fn || null; }
 /**
  * Downloads one section (categories + everything in it), saves it and swaps it into memory.
  * If either request fails nothing is replaced, so the old copy keeps working.
+ * @param quiet  in the background: only while the remote is still
  * @returns number of items
  */
-export function downloadType(type) {
+export function downloadType(type, quiet = false) {
   check();
   const k = `${account}|${type}`;
-  const p = download(type);
+  const p = download(type, quiet);
   downloads.set(k, p);
   const done = () => { if (downloads.get(k) === p) downloads.delete(k); };
   p.then(done, done);
   return p;
 }
 
-async function download(type) {
+async function download(type, quiet) {
   const gen = generation;
   const acct = account;
   // api.js reads the current account per request: never save one account's list under another's name.
   const same = () => { if (accountKey() !== acct) throw new Error('The account changed'); };
   const cats = await api.categories(type);
   same();
-  const list = await api.streams(type, null);
+  const list = await (quiet ? api.streams(type, null, true) : api.streams(type, null));
   await writeFile(fileFor(acct, type, 'cats'), cats);
   await writeFile(fileFor(acct, type, 'all'), list);
   if (gen === generation) {
     forgetType(type);
     LISTS.set(`${type}|*`, list);
     CATS.set(type, cats);
+    sortOut(type, list);
   }
   notifyUpdated();
   return list.length;
 }
 
 /** Re-downloads Live TV, Movies and Series, then records the time (per account). */
-export async function refreshAll() {
+export async function refreshAll(quiet = false) {
   check();
   const acct = account;
   const run = ++refreshRun;
@@ -367,7 +428,7 @@ export async function refreshAll() {
       // the new account's lists under this loop, and the new account's own refresh would be
       // skipped as "already running").
       if (accountKey() !== acct) throw new Error('The account changed');
-      await downloadType(t);
+      await downloadType(t, quiet);
     }
     if (accountKey() !== acct) throw new Error('The account changed');
     store.setLastRefresh(Date.now());
@@ -379,7 +440,7 @@ export async function refreshAll() {
 /** Starts a background refresh if one is due. Resolves true when one ran and finished. */
 export function refreshIfDue(whenDone) {
   if (refreshing() || !isDue()) return Promise.resolve(false);
-  return refreshAll().then(() => { if (whenDone) whenDone(); return true; }, () => false);
+  return refreshAll(hasLibrary()).then(() => { if (whenDone) whenDone(); return true; }, () => false);
 }
 
 /** Warm memory from the saved copy, one section at a time (makes search instant). */

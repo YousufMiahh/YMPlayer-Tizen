@@ -17,8 +17,8 @@ const ls = () => globalThis.localStorage;
 
 // ---- raw helpers
 const getStr = (k, d) => { const v = ls().getItem(k); return v === null ? d : v; };
-/** Storage full: the TMDB look-ups are only a cache, so they make way for what matters. */
-function write(k, v) {
+/** Storage full: the TMDB look-ups are only a cache, so they make way for what matters. (Sync saves with this too, unannounced.) */
+export function write(k, v) {
   try { ls().setItem(k, v); } catch (e) {
     const old = Object.keys(ls()).filter((x) => x.startsWith('tmdb_'));
     if (!old.length) throw e;
@@ -30,22 +30,46 @@ const setStr = (k, v) => { write(k, String(v)); touched(k); };
 const getInt = (k, d) => { const n = parseInt(ls().getItem(k), 10); return Number.isNaN(n) ? d : n; };
 const getBool = (k, d) => { const v = ls().getItem(k); return v === null ? d : v === 'true'; };
 const getJson = (k, d) => { try { const v = JSON.parse(ls().getItem(k)); return v ?? d; } catch { return d; } };
-const getArr = (k) => { const v = getJson(k, []); return Array.isArray(v) ? v : []; };
+
+// Lists are read many times for each screenful (is this a favourite? watched? new?), and can hold
+// thousands of entries: what was made of one is kept for as long as the saved text is the same. It's
+// the text itself that is compared, so a write from anywhere (sync, another account, making room) counts.
+// What's kept is never handed out to be changed: callers get copies.
+const KEPT = new Map(); // what + key -> { raw, v }
+function kept(what, k, make) {
+  const raw = ls().getItem(k); const id = `${what}|${k}`;
+  const c = KEPT.get(id);
+  if (c && c.raw === raw) return c.v;
+  const v = make(raw);
+  KEPT.set(id, { raw, v });
+  return v;
+}
+const parsed = (raw) => { try { const v = JSON.parse(raw); return Array.isArray(v) ? v : []; } catch { return []; } };
+const copies = (l) => l.map((i) => ({ ...i }));
+/** A saved list of strings (or of anything that isn't an object). */
+const getArr = (k) => [...kept('list', k, parsed)];
+/** A saved list of items, tidied; and only their ids or keys. */
+const itemsIn = (k) => kept('items', k, (raw) => parsed(raw).map(fromJson));
+const idsIn = (k) => kept('ids', k, () => new Set(itemsIn(k).map((i) => i.id)));
+const keysIn = (k) => kept('keys', k, () => new Set(itemsIn(k).map(key)));
+const stringsIn = (k) => kept('strings', k, (raw) => new Set(parsed(raw).map(String)));
 const setJson = (k, v) => { write(k, JSON.stringify(v)); touched(k); };
 const del = (k) => { ls().removeItem(k); touched(k, true); };
 
 // ---- changes to account data (cross-device sync listens: 'pos' for resume points, 'data' for the rest)
-let writeHook = null;
+let writeHook = null; let revision = 0;
+/** Goes up with every change to what's synced (made here: sync's own writes don't count). */
+export const changes = () => revision;
 export function onAccountWrite(fn) { writeHook = fn; }
 function touched(k, removed = false) {
-  if (!writeHook) return;
-  if (/^(sub_size|sub_color|sub_bg|sub_bg_opacity|sub_lang|audio_lang|home_)/.test(k)) { writeHook('data'); return; } // shared settings
+  const tell = (what) => { revision++; if (writeHook) writeHook(what); };
+  if (/^(sub_size|sub_color|sub_bg|sub_bg_opacity|sub_lang|audio_lang|home_)/.test(k)) { tell('data'); return; } // shared settings
   const n = ns();
   let rest = k;
   if (n !== '') { if (!k.startsWith(n)) return; rest = k.slice(n.length); } else if (/^a\d+_/.test(k)) return;
   if (!isAccountData(rest) || rest.startsWith('sync_') || rest.startsWith('lib_time')) return;
   // a resume point removed (off Continue Watching) goes soon; ones saved while playing can wait
-  writeHook((rest.startsWith('pos_') && !removed) || rest.startsWith('dur_') ? 'pos' : 'data');
+  tell((rest.startsWith('pos_') && !removed) || rest.startsWith('dur_') ? 'pos' : 'data');
 }
 
 // ================================================================ accounts
@@ -58,6 +82,8 @@ function normAccount(o) {
 }
 
 export function accounts() {
+  const have = kept('accounts', 'accounts', (raw) => parsed(raw).map(normAccount));
+  if (have.length) return copies(have);
   const raw = getJson('accounts', []);
   let out = Array.isArray(raw) ? raw.map(normAccount) : [];
   if (out.length === 0 && getStr('server', '') !== '') {
@@ -93,7 +119,11 @@ export function newAccount() {
 export function saveAccount(acc) {
   const l = accounts();
   const i = l.findIndex((a) => a.id === acc.id);
-  if (i >= 0) l[i] = normAccount(acc); else l.push(normAccount(acc));
+  if (i >= 0) l[i] = normAccount(acc);
+  else { // what was last synced under this prefix was another login's: taken for this one's, all of it would count as removed
+    l.push(normAccount(acc));
+    for (const k of ['sync_shadow', 'sync_keys', 'sync_status']) ls().removeItem((acc.id ? `${acc.id}_` : '') + k);
+  }
   writeAccounts(l);
 }
 
@@ -102,7 +132,12 @@ function isAccountData(k) {
     || k === 'watched' || k === 'queue' || k === 'upnext' || k === 'neweps';
 }
 
+let removed = 0;
+/** Goes up each time an account is removed (a sync that was running for it must stop there). */
+export const removals = () => removed;
+
 export function removeAccount(id) {
+  removed++;
   const wasCurrent = current()?.id === id;
   const l = accounts().filter((a) => a.id !== id);
   writeAccounts(l);
@@ -117,9 +152,14 @@ export function removeAccount(id) {
 
 /** Key prefix for the current account ("" for the first account). */
 function ns() {
-  const a = current();
-  return !a || a.id === '' ? '' : `${a.id}_`;
+  const raw = ls().getItem('accounts'); const cur = ls().getItem('current');
+  if (raw === null || raw !== nsOf.raw || cur !== nsOf.cur) {
+    const a = current();
+    nsOf = { raw: ls().getItem('accounts'), cur: ls().getItem('current'), ns: !a || a.id === '' ? '' : `${a.id}_` };
+  }
+  return nsOf.ns;
 }
+let nsOf = { raw: null, cur: null, ns: '' }; // asked for with every read: worked out once per login
 
 export function hasAccount() {
   const a = current();
@@ -177,7 +217,7 @@ export const setSyncEnabled = (b) => setStr('cloud_sync', !!b);
 export const homePreviews = () => Math.max(0, Math.min(2, getInt('home_previews', 1)));
 export const setHomePreviews = (m) => setStr('home_previews', m);
 /** "Don't recommend based on this": films / series kept out of Because you watched (per account). */
-export const recBlocked = (k) => getArr(`${ns()}rec_block`).map(String).includes(String(k));
+export const recBlocked = (k) => stringsIn(`${ns()}rec_block`).has(String(k));
 export function blockRec(k) {
   const l = getArr(`${ns()}rec_block`).map(String);
   if (!l.includes(String(k))) l.push(String(k));
@@ -194,10 +234,10 @@ export const setLastRefresh = (t) => setStr(`${ns()}lib_time`, t);
 
 // ================================================================ favourites (per account)
 
-export const favs = (type) => getArr(`${ns()}fav_${type}`).map(fromJson);
+export const favs = (type) => copies(itemsIn(`${ns()}fav_${type}`));
 
 export function isFav(item) {
-  return favs(item.type).some((f) => f.id === String(item.id));
+  return idsIn(`${ns()}fav_${item.type}`).has(String(item.id));
 }
 
 /** @returns true if the item is now a favourite. */
@@ -212,7 +252,7 @@ export function toggleFav(item) {
 }
 
 /** The ids of one type's favourites, for drawing many cells at once (one read instead of one per cell). */
-export const favIds = (type) => new Set(favs(type).map((f) => f.id));
+export const favIds = (type) => new Set(idsIn(`${ns()}fav_${type}`));
 
 export const favCategories = (type) => getArr(`${ns()}favcat_${type}`);
 export const isFavCategory = (type, id) => favCategories(type).includes(String(id));
@@ -256,7 +296,9 @@ export function setDuration(item, ms) {
 
 // ================================================================ up next (Continue Watching)
 
-const keySet = (k) => new Set(getArr(`${ns()}${k}`).map(String));
+/** To look things up in; keySet is a copy, to change and save. */
+const lookIn = (k) => stringsIn(`${ns()}${k}`);
+const keySet = (k) => new Set(lookIn(k));
 const saveKeySet = (k, set) => setJson(`${ns()}${k}`, [...set]);
 
 /** The next episode after one you finished: shown in Continue Watching at the start. */
@@ -266,9 +308,10 @@ export function markUpNext(item) {
   if (!s.has(key(item))) { s.add(key(item)); saveKeySet('upnext', s); }
 }
 
-export const isUpNext = (item) => !!item && keySet('upnext').has(key(item));
+export const isUpNext = (item) => !!item && lookIn('upnext').has(key(item));
 
 function clearUpNext(item) {
+  if (!lookIn('upnext').has(key(item))) return;
   const s = keySet('upnext');
   if (s.delete(key(item))) saveKeySet('upnext', s);
 }
@@ -297,7 +340,13 @@ export function setPicture(item, mode) {
 
 /** The keys of everything marked watched, for drawing many cards at once. */
 export const watchedKeys = () => keySet('watched');
-export const isWatched = (item) => !!item && keySet('watched').has(key(item));
+export const isWatched = (item) => !!item && lookIn('watched').has(key(item));
+
+/** Tells whether an episode / film (by key) hasn't been started, for asking about hundreds at once. */
+export function unstarted() {
+  const n = ns(); const watched = lookIn('watched');
+  return (k) => !watched.has(k) && getInt(`${n}pos_${k}`, 0) === 0;
+}
 
 /**
  * One item or a list (a season). Watched: off Continue Watching and out of the queue;
@@ -318,15 +367,15 @@ export function setWatched(itemOrList, watched) {
 }
 
 export function watchedCount(items) {
-  const s = keySet('watched');
+  const s = lookIn('watched');
   return items.reduce((n, it) => n + (s.has(key(it)) ? 1 : 0), 0);
 }
 
 // ================================================================ playback queue (per account, in order)
 
-export const queue = () => getArr(`${ns()}queue`).map(fromJson);
+export const queue = () => copies(itemsIn(`${ns()}queue`));
 const saveQueue = (l) => setJson(`${ns()}queue`, l.map(toJson));
-export const inQueue = (item) => !!item && queue().some((q) => key(q) === key(item));
+export const inQueue = (item) => !!item && keysIn(`${ns()}queue`).has(key(item));
 
 export function queueAdd(item) {
   const l = queue();
@@ -359,7 +408,7 @@ export function setCatName(type, id, name) {
 
 // ================================================================ watch history (per account, newest first)
 
-export const history = (live) => getArr(`${ns()}hist_${live ? 'live' : 'vod'}`).map(fromJson);
+export const history = (live) => copies(itemsIn(`${ns()}hist_${live ? 'live' : 'vod'}`));
 
 export function addHistory(item) {
   const live = item.type === 'live';
@@ -370,7 +419,7 @@ export function addHistory(item) {
 }
 
 /** True if it's in Recent Channels (or recently played films / episodes). */
-export const inHistory = (item) => !!item && history(item.type === 'live').some((h) => key(h) === key(item));
+export const inHistory = (item) => !!item && keysIn(`${ns()}hist_${item.type === 'live' ? 'live' : 'vod'}`).has(key(item));
 
 /** Takes one channel (or film / episode) off the recently watched list (synced to your other devices). */
 export function removeHistory(item) {
@@ -396,14 +445,14 @@ export function clearHistory() {
 }
 
 /** What's known about the episodes of the series you follow (js/new-episodes.js). On this TV only. */
-export function newEpisodes() {
-  try { const o = JSON.parse(ls().getItem(`${ns()}neweps`)); return o && typeof o === 'object' ? o : {}; } catch { return {}; }
-}
+export const newEpisodes = () => kept('neweps', `${ns()}neweps`, (raw) => {
+  try { const o = JSON.parse(raw); return o && typeof o === 'object' ? o : {}; } catch { return {}; }
+}); // (to read: make a copy to change it)
 export const setNewEpisodes = (o) => setJson(`${ns()}neweps`, o);
 
 /** Prefs.continueWatching: movies and episodes started but not finished. */
 export function continueWatching() {
-  const up = keySet('upnext');
+  const up = lookIn('upnext');
   return history(false).filter((i) => position(i) > 0 || up.has(key(i)));
 }
 

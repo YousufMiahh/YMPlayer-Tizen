@@ -195,7 +195,7 @@ html.preview-on .b-preview { background: transparent; }
 }
 
 /* The live preview: the video plane shows through a hole in the page (see js/live-preview.js). */
-html.preview-on, html.preview-on body { background: transparent; }
+/* (<html> and <body> themselves: punch() there) */
 
 /* Video plays on the AVPlay plane behind the page, so the page must be see-through. */
 html.video-on, body.video-on, body.video-on #root { background: transparent; }

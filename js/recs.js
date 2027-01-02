@@ -8,6 +8,7 @@ import * as filters from './filters.js';
 import * as tmdb from './tmdb.js';
 import * as top10 from './top10.js';
 import { MOVIE, SERIES, EPISODE, key } from './item.js';
+import { run, straight } from './quiet.js';
 
 export const KEEP_MS = 6 * 3600000;
 export const RETRY_MS = 5 * 60000;
@@ -61,9 +62,11 @@ function rating(info) {
 }
 
 /** Fallback: series sharing a genre with what you watch, best rated first. */
-export function byGenre(series, watched) {
+export const byGenre = (series, watched) => straight(byGenreSteps(series, watched));
+function* byGenreSteps(series, watched) {
   const want = new Set(); const seen = new Set();
-  const byId = new Map(series.map((s) => [String(s.id), s]));
+  const byId = new Map(); const ids = new Set(watched.map((x) => String(x.id)));
+  for (let i = 0; i < series.length; i++) { if (ids.has(String(series[i].id))) byId.set(String(series[i].id), series[i]); if (i % 200 === 0) yield; }
   for (const w of watched) {
     seen.add(key(w));
     const full = byId.get(String(w.id));
@@ -71,9 +74,14 @@ export function byGenre(series, watched) {
   }
   if (!want.size) return [];
   const done = store.watchedKeys();
-  const out = series.filter((s) => !seen.has(key(s)) && s.info != null && !done.has(key(s)) && genres(s.info).some((g) => want.has(g)));
-  out.sort((a, b) => rating(b.info) - rating(a.info));
-  return out.slice(0, MAX_ITEMS);
+  const out = [];
+  for (let i = 0; i < series.length; i++) {
+    const s = series[i];
+    if (!seen.has(key(s)) && s.info != null && !done.has(key(s)) && genres(s.info).some((g) => want.has(g))) out.push({ s, r: rating(s.info) });
+    if (i % 50 === 0) yield;
+  }
+  out.sort((a, b) => b.r - a.r);
+  return out.slice(0, MAX_ITEMS).map((x) => x.s);
 }
 
 /** [{title, items}] (may be empty). Cached for six hours per account and set of sources. */
@@ -108,7 +116,7 @@ export async function rows(now = () => Date.now()) {
     }
   }
   if (!out.length) {
-    const g = byGenre(series, src);
+    const g = await run(byGenreSteps(series, src));
     if (g.length >= MIN_ITEMS) out.push({ title: 'Recommended for You', items: g });
   }
   cached = out;

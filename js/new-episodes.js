@@ -11,6 +11,7 @@ import * as api from './api.js';
 import * as repo from './repo.js';
 import { SERIES, EPISODE } from './item.js';
 import { followingEpisodes } from './detail.js';
+import { work, still } from './quiet.js';
 
 const DAY = 86400; // seconds
 export const KEEP = 14 * DAY;
@@ -27,8 +28,8 @@ const fresh = (r, now = nowS()) => (r && now - (r.f || 0) <= KEEP && r.n || []);
 
 /** Series ids with a new episode you haven't started (read once for a screenful of cards). */
 export function seriesWithNew() {
-  const out = new Set();
-  for (const [id, r] of Object.entries(store.newEpisodes())) if (fresh(r).some(unseen)) out.add(id);
+  const out = new Set(); const now = nowS(); const not = store.unstarted();
+  for (const [id, r] of Object.entries(store.newEpisodes())) if (fresh(r, now).some((e) => not(`${EPISODE}:${e}`))) out.add(id);
   return out;
 }
 const seriesOf = (it) => (it && it.type === SERIES ? it.id : it && it.type === EPISODE ? it.parentId : null);
@@ -85,11 +86,15 @@ export async function check() {
   const follow = new Map();
   for (const s of [...store.continueSeries(), ...store.favs(SERIES)]) if (!follow.has(String(s.id))) follow.set(String(s.id), s);
   if (!follow.size) return false;
+  const w = work(); await still();
   const modified = new Map();
   try {
     let all = repo.cached(SERIES);
     if (!all && repo.hasLibrary()) all = await repo.streams(SERIES);
-    for (const s of all || []) if (follow.has(String(s.id))) modified.set(String(s.id), Number(s.added) || 0);
+    for (const s of all || []) {
+      if (follow.has(String(s.id))) modified.set(String(s.id), Number(s.added) || 0);
+      if (w.over()) await w.next();
+    }
   } catch { /* without it, once a day */ }
   const seen = { ...store.newEpisodes() }; const next = [];
   let any = false; let asked = 0;
@@ -99,6 +104,7 @@ export async function check() {
     if (was && now - was.c < DAY && was.m === m) continue;
     asked++;
     try {
+      await w.next();
       const eps = followingEpisodes(await api.seriesInfo(id), { type: EPISODE, id: '', parentId: id, parentName: s.name, parentIcon: s.icon, tmdb: s.tmdb, season: 1 });
       if (!eps || !eps.length) continue;
       const r = look(was, eps, m, now);

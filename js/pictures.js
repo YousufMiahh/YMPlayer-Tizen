@@ -115,24 +115,76 @@ export async function backup(it, wide) {
   return tmdb.picture(kind, await tmdb.findId(kind, name, it.tmdb), wide);
 }
 
+// ------------------------------------------------------------ pictures far bigger than their card
+
+/** Fetch a picture that's about to be needed (the section you're moving onto). */
+export function prefetch(url, wide = false) {
+  if (!url || down(url)) return;
+  const src = sized(url, wide);
+  const img = new Image(); img.decoding = 'async'; img.src = src;
+}
+
 // ------------------------------------------------------------ into an <img>
 
-/** Stop looking for a picture for this <img> and empty it. */
-export function clear(img) { img._pic = null; img.onload = null; img.onerror = null; img.removeAttribute('src'); }
+/** Stop looking for a picture for this <img> and empty it (one still on its way is dropped). */
+export function clear(img) { img._pic = null; img.onload = null; img.onerror = null; img.removeAttribute('src'); over(img); }
+
+/** Whatever was being fetched for this <img> is over with: found, not found or not wanted any more. */
+function over(img) {
+  const f = img._over; img._over = null;
+  if (f) f();
+}
+
+/**
+ * Pictures for a long list: what's on the screen at once, then what's coming up, a few at a time, so
+ * that the ones that matter most are always next. What you've gone past gives up its place (clear).
+ * A cell waiting for its picture has _pic = () => load(...); cell._img is its <img>.
+ */
+export const AT_ONCE = 8; // a browser asks one server for six: two more are ready to go the moment one is done
+/** One that takes longer than this doesn't hold the others up. */
+export const SLOT_MS = 4000;
+export function createFeed() {
+  let list = []; let extra = []; let busy = 0; let calmUntil = 0; let timer = null;
+  function pump() {
+    while (list.length || (extra.length && busy < AT_ONCE)) {
+      if (!list.length) {
+        const wait = calmUntil - Date.now();
+        if (wait > 0) { clearTimeout(timer); timer = setTimeout(pump, wait); return; }
+      }
+      const cell = (list.length ? list : extra).shift();
+      const go = cell._pic;
+      if (!go) continue;
+      cell._pic = null; busy++;
+      let held = true;
+      const free = () => { if (held) { held = false; clearTimeout(t); busy--; pump(); } };
+      const t = setTimeout(free, SLOT_MS);
+      go(free);
+    }
+  }
+  return {
+    /** seen: cells on the screen; rest: the ones round about, the ones that matter most first. */
+    want(seen, rest) { const due = (l) => l.filter((c) => c._pic); list = due(seen); extra = due(rest); pump(); },
+    /** Nothing but what's on the screen for this long (the page is still moving into place). */
+    calm(ms) { calmUntil = Date.now() + ms; },
+    stop() { clearTimeout(timer); list = []; extra = []; },
+  };
+}
 
 /**
  * Shows the picture for `it` in `img`: `url`, else a backup; tried again a few times while the
  * image is still on screen. o.wide: a landscape card. o.ok / o.none: it's showing / nothing was found.
+ * o.over: no longer being fetched, whichever way it ended.
  */
 export function load(img, url, it, o = {}) {
-  const token = {}; img._pic = token;
+  over(img);
+  const token = {}; img._pic = token; img._over = o.over || null;
   const mine = () => img._pic === token;
   const attempt = (src) => new Promise((done) => {
     let slow = null;
     const end = (ok, why) => {
       clearTimeout(slow); img.onload = null; img.onerror = null;
       if (!mine()) { done(null); return; }
-      if (ok) stats.loaded++; else { stats.failed++; stats.last = `${host(src)}: ${why}`; }
+      if (ok) { stats.loaded++; } else { stats.failed++; stats.last = `${host(src)}: ${why}`; }
       done(ok);
     };
     img.onload = () => end(true);
@@ -157,6 +209,7 @@ export function load(img, url, it, o = {}) {
     if (ok === false && mine()) ok = await other(!!url && !isDown);
     if (ok === false && mine() && isDown) ok = await own(); // no backup for this one: ask the provider after all
     if (!mine() || ok === null) return;
+    over(img);
     if (ok) { if (o.ok) o.ok(); return; }
     img.removeAttribute('src');
     if (o.none) o.none();

@@ -29,7 +29,7 @@ import { showItemMenu } from '../item-menu.js';
 import * as newEps from '../new-episodes.js';
 import { LONG_PRESS_MS } from '../ui/theme.js';
 import { pillButton, card } from '../ui/widgets.js';
-import { bringIntoView } from '../ui/scroll.js';
+import { createMover } from '../ui/mover.js';
 import { detailFrame } from './movie-detail.js';
 
 const KEY_UP = 38;
@@ -44,6 +44,7 @@ export const loadError = (msg) => `Couldn't load episodes — ${msg}`;
 export function seriesDetailView() {
   let root; let params; let series; let page;
   let metaEl; let epLabelEl; let plotEl; let buttonsEl; let pillsEl; let shelfEl;
+  let pillsMove; let shelfMove; // each row slides along as one layer (mover.js)
   let seasons = []; let active = null; let trailer = null; let loaded = false; let seq = 0;
   let onActivate; let onClick; let onFocusIn; let onKeyUp;
   let hold = null; // OK held on an episode card: { card, timer, held }
@@ -53,6 +54,7 @@ export function seriesDetailView() {
   const allButtons = () => [...buttonsEl.querySelectorAll('button')];
 
   const eps = () => (seasons.find((s) => s.season === active) || { episodes: [] }).episodes;
+  const show = (move, el) => move.show(el.offsetLeft, el.offsetLeft + el.offsetWidth);
   const activePill = () => pillsEl.querySelector(`[data-season="${active}"]`);
 
   function buildButtons() {
@@ -82,7 +84,7 @@ export function seriesDetailView() {
     page.el.classList.remove('sp-hero');
     if (firstSeason) {
       const p = pillsEl.firstElementChild;
-      if (p) { p.focus({ preventScroll: true }); pillsEl.parentElement.scrollLeft = 0; }
+      if (p) { p.focus({ preventScroll: true }); pillsMove.to(0, false); }
       return;
     }
     const t = hero && hero.target;
@@ -90,7 +92,7 @@ export function seriesDetailView() {
     if (s && s.season !== active) showSeason(s.season);
     const i = t ? eps().indexOf(t) : 0;
     const c = shelfEl.children[Math.max(0, i)];
-    if (c) { c.focus({ preventScroll: true }); bringIntoView(c, shelfEl.parentElement, false, true); }
+    if (c) { c.focus({ preventScroll: true }); show(shelfMove, c); }
   }
 
   /** Back from the seasons: the big picture and the buttons again. */
@@ -134,9 +136,9 @@ export function seriesDetailView() {
     if (!any) return;
     if (n === active) {
       const at = a && shelfEl.contains(a) ? Number(a.dataset.ep) : -1;
-      const left = shelfEl.parentElement.scrollLeft;
+      const left = shelfMove.pos;
       buildEpisodes();
-      shelfEl.parentElement.scrollLeft = left;
+      shelfMove.to(left, false);
       if (at >= 0 && shelfEl.children[at]) shelfEl.children[at].focus({ preventScroll: true });
     }
     if (!rowsShown() && hero && hero.target && s.episodes.includes(hero.target)) buildButtons();
@@ -161,10 +163,10 @@ export function seriesDetailView() {
       if (!root) return;
       c.classList.remove('keep-focus');
       if (!changed) return;
-      const left = shelfEl.parentElement.scrollLeft;
+      const left = shelfMove.pos;
       buildEpisodes();
       buildButtons();
-      shelfEl.parentElement.scrollLeft = left;
+      shelfMove.to(left, false);
       const again = shelfEl.children[idx];
       if (again) again.focus({ preventScroll: true });
     });
@@ -178,7 +180,7 @@ export function seriesDetailView() {
       c.dataset.ep = String(i);
       return c;
     }));
-    shelfEl.parentElement.scrollLeft = 0; // episodeScroll.scrollTo(0, 0)
+    shelfMove.to(0, false); // episodeScroll.scrollTo(0, 0)
   }
 
   function showSeason(key) {
@@ -237,11 +239,11 @@ export function seriesDetailView() {
     const f = params.focus || {};
     if (f.ep !== undefined) {
       const c = shelfEl.children[f.ep];
-      if (c) { c.focus({ preventScroll: true }); shelfEl.parentElement.scrollLeft = params.shelfScroll || 0; return; }
+      if (c) { c.focus({ preventScroll: true }); shelfMove.to(params.shelfScroll || 0, false); return; }
     }
     if (f.pill !== undefined) {
       const p = pillsEl.querySelector(`[data-season="${f.pill}"]`);
-      if (p) { p.focus({ preventScroll: true }); pillsEl.parentElement.scrollLeft = params.pillScroll || 0; return; }
+      if (p) { p.focus({ preventScroll: true }); pillsMove.to(params.pillScroll || 0, false); return; }
     }
     allButtons()[0].focus();
   }
@@ -251,8 +253,8 @@ export function seriesDetailView() {
     params.focus = {};
     if (a && a.dataset && a.dataset.ep !== undefined && shelfEl.contains(a)) params.focus.ep = Number(a.dataset.ep);
     else if (a && a.dataset && a.dataset.season !== undefined && pillsEl.contains(a)) params.focus.pill = Number(a.dataset.season);
-    params.shelfScroll = shelfEl.parentElement.scrollLeft;
-    params.pillScroll = pillsEl.parentElement.scrollLeft;
+    params.shelfScroll = shelfMove.pos;
+    params.pillScroll = pillsMove.pos;
   }
 
   return {
@@ -279,6 +281,8 @@ export function seriesDetailView() {
       buttonsEl = page.el.querySelector('.dp-buttons');
       pillsEl = page.el.querySelector('.sp-pills');
       shelfEl = page.el.querySelector('.sp-shelf');
+      const rowMover = (el) => { el.style.position = 'relative'; el.style.willChange = 'transform'; return createMover(el.parentElement, el, false); };
+      pillsMove = rowMover(pillsEl); shelfMove = rowMover(shelfEl);
       root.appendChild(page.el);
 
       onClick = (e) => {
@@ -301,11 +305,11 @@ export function seriesDetailView() {
         if (t.dataset.season !== undefined && pillsEl.contains(t)) {
           showSeason(Number(t.dataset.season));
           seasonAbout();
-          bringIntoView(t, pillsEl.parentElement, false, true);
+          show(pillsMove, t);
         } else if (t.dataset.ep !== undefined && shelfEl.contains(t)) {
           const ep = eps()[Number(t.dataset.ep)];
           if (ep) showEpisode(ep);
-          bringIntoView(t, shelfEl.parentElement, false, true);
+          show(shelfMove, t);
         }
       };
       // OK on an episode is decided on release: a short press plays, a hold is the menu.

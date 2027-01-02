@@ -8,6 +8,7 @@
 import * as store from './store.js';
 import * as repo from './repo.js';
 import { LIVE, MOVIE, SERIES } from './item.js';
+import { work } from './quiet.js';
 
 const TAG = /^[^\p{L}\p{N}]*(EX-YU|[A-Za-z]{2,3}|4K|8K)\s*(?:[|:~\-–—»▎│\]⎮/]+|\s{2,})/u;
 
@@ -143,24 +144,31 @@ export function categories(type, all) {
   return same ? all : out;
 }
 
-const CACHE = new Map(); // list -> { v, out, ns, forSearch }
+const CACHE = new Map(); // list -> [for showing, for searching], each { v, out, ns }
 
 async function filterItems(type, all, forSearch) {
   if (!all) return all;
   const tags = hiddenTags(); const catIds = forSearch ? new Set() : hiddenCategories(type);
   if (!tags.size && !catIds.size) return all;
   const v = version; const ns = store.accountNs();
-  const c = CACHE.get(all);
-  if (c && c.v === v && c.ns === ns && c.forSearch === forSearch) return c.out;
+  const c = (CACHE.get(all) || [])[forSearch ? 1 : 0];
+  if (c && c.v === v && c.ns === ns) return c.out;
   const hidden = new Set();
   try {
     const shows = alwaysShown(type);
     for (const cat of await repo.categories(type)) if (isHidden(cat, tags, catIds, shows)) hidden.add(cat.id);
   } catch { /* no categories: nothing to hide */ }
   if (!hidden.size) return all;
-  const out = all.filter((it) => it.categoryId == null || !hidden.has(String(it.categoryId)));
-  if (CACHE.size > 8) CACHE.clear();
-  CACHE.set(all, { v, out, ns, forSearch });
+  const out = []; const w = work({ hurry: true });
+  for (let i = 0; i < all.length; i++) {
+    const it = all[i];
+    if (it.categoryId == null || !hidden.has(String(it.categoryId))) out.push(it);
+    if (i % 200 === 199 && w.over()) await w.next();
+  }
+  if (CACHE.size > 8 && !CACHE.has(all)) CACHE.clear();
+  const both = CACHE.get(all) || [];
+  both[forSearch ? 1 : 0] = { v, out, ns };
+  CACHE.set(all, both);
   return out;
 }
 

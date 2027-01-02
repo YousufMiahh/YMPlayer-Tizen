@@ -4,6 +4,7 @@
 // due, and asks Netflix whether the file changed first. Titles are matched against the provider's
 // library so only things you can actually watch are shown.
 import { squash, compact } from './match.js';
+import { work } from './quiet.js';
 
 export const URL = 'https://www.netflix.com/tudum/top10/data/all-weeks-countries.tsv';
 export const FILE = 'netflix_top10_uk'; // localStorage key (Android: files/netflix_top10_uk.json)
@@ -102,15 +103,17 @@ export async function fetchData(old) {
     idle();
     if (res.status === 304 && old) return old; // unchanged
     if (res.status >= 400) throw new Error(`Netflix replied HTTP ${res.status}`);
-    const p = parser();
+    const p = parser(); const turns = work();
     if (res.body && typeof res.body.getReader === 'function') {
       const reader = res.body.getReader();
       const dec = new TextDecoder('utf-8');
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
-        idle();
+        clearTimeout(timer); // (it's the download that mustn't stall, not us)
         p.push(dec.decode(value, { stream: true }));
+        if (turns.over()) await turns.next();
+        idle();
       }
       p.push(dec.decode());
     } else {
@@ -188,10 +191,24 @@ export function parser() {
     push(text) {
       if (!text) return;
       rest += text;
-      let i;
-      while ((i = rest.indexOf('\n')) >= 0) {
-        line(rest.slice(0, i));
-        rest = rest.slice(i + 1);
+      const end = rest.lastIndexOf('\n') + 1;
+      if (!end) return;
+      const whole = rest.slice(0, end); rest = rest.slice(end);
+      let at = 0;
+      if (header === null) { at = whole.indexOf('\n') + 1; line(whole.slice(0, at - 1)); }
+      // Hundreds of thousands of lines, of which a few hundred are the UK's: straight from one to the next
+      const marks = col.iso >= 0 ? ['\tGB\t', '\nGB\t'] : ['United Kingdom'];
+      if (at < end && col.iso >= 0 && whole.startsWith('GB\t', at)) { const to = whole.indexOf('\n', at); line(whole.slice(at, to)); at = to + 1; }
+      const next = marks.map(() => -2); // where each is found next (-1: no more)
+      for (;;) {
+        marks.forEach((m, k) => { if (next[k] !== -1 && next[k] < at - 1) next[k] = whole.indexOf(m, k ? at - 1 : at); });
+        const hits = next.filter((x) => x >= 0);
+        if (!hits.length) return;
+        const hit = Math.min(...hits);
+        const from = Math.max(at, whole[hit] === '\n' ? hit + 1 : whole.lastIndexOf('\n', hit) + 1); const to = whole.indexOf('\n', from);
+        line(whole.slice(from, to));
+        at = to + 1;
+        if (at >= end) return;
       }
     },
     end() {
@@ -253,15 +270,33 @@ export function match(titles, library) {
   return found.filter(Boolean);
 }
 
-/** match() in slices, yielding between them so a 10k+ library never holds up the remote. */
-export async function matchAsync(titles, library, slice = 2000) {
-  if (!titles || !library || titles.length === 0) return [];
-  const wanted = prepare(titles);
-  const keys = [...wanted.keys()];
-  const found = new Array(titles.length);
-  for (let i = 0; i < library.length; i++) {
-    consider(library[i], wanted, keys, found);
-    if ((i + 1) % slice === 0) await new Promise((r) => setTimeout(r, 0));
+const INDEX = new WeakMap(); // library list -> Promise of Map(key of a name -> the item, or items, called that)
+/** A library sorted by name, once per list: made in slices while the remote is still. */
+function indexOf(library) {
+  let p = INDEX.get(library);
+  if (!p) {
+    p = (async () => {
+      const m = new Map(); const w = work();
+      for (let i = 0; i < library.length; i++) {
+        const it = library[i]; const c = compact(it);
+        // only these can be part of what key() takes off
+        const k = it.name == null || !/[|:([-]/.test(it.name) ? c : key(it.name);
+        const at = k === c ? c : k; const was = m.get(at);
+        if (was === undefined) m.set(at, it); else if (Array.isArray(was)) was.push(it); else m.set(at, [was, it]);
+        if (i % 50 === 49 && w.over()) await w.next();
+      }
+      return m;
+    })();
+    INDEX.set(library, p);
   }
+  return p;
+}
+
+/** match(), by way of an index of the library: looking the titles up is then next to nothing. */
+export async function matchAsync(titles, library) {
+  if (!titles || !library || titles.length === 0) return [];
+  const wanted = prepare(titles); const keys = [...wanted.keys()];
+  const found = new Array(titles.length); const index = await indexOf(library);
+  for (const k of keys) { const l = index.get(k); if (l) for (const it of Array.isArray(l) ? l : [l]) consider(it, wanted, keys, found); }
   return found.filter(Boolean);
 }

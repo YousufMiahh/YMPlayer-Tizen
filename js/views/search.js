@@ -22,7 +22,7 @@ import { openItem, toggleFav } from '../open.js';
 import { LIVE, MOVIE, SERIES } from '../item.js';
 import { mountSection, tabFocused } from '../ui/topbar.js';
 import { card as cardEl, pillInput, shelfTitle } from '../ui/widgets.js';
-import { bringIntoView } from '../ui/scroll.js';
+import { createMover } from '../ui/mover.js';
 import * as pictures from '../pictures.js';
 import * as newEps from '../new-episodes.js';
 import { u, LONG_PRESS_MS } from '../ui/theme.js';
@@ -94,7 +94,10 @@ export function searchView() {
   let filter = 0; let token = 0; let timer = null; let cancelTour = () => {};
   let ready = [false, false, false]; let found = [0, 0, 0]; let hits = [[], [], []];
   let doneMask = 0; let hitMask = 0; const last = {}; let right; let fresh = new Set();
+  let mover = null; // the results, sliding up and down as one layer; each shelf's cards slide along in theirs
+  const feed = pictures.createFeed(); const at = [0, 0, 0]; // the card you were last on in each section
   let holdTimer = null; let held = false; let holdCard = null; let holdAt = 0;
+  let landing = false; // coming back: straight there, no slide
   const listeners = [];
   const listen = (el, ev, fn) => { el.addEventListener(ev, fn); listeners.push([el, ev, fn]); };
   const alive = () => !!root;
@@ -131,14 +134,39 @@ export function searchView() {
       found[i] = 0;
       if (q.length < 2 || !shows(i)) { clear(i); hits[i] = []; } else if (ready[i]) work.push(searchSlot(i, q, token));
     }
+    settle();
     updateStatus();
     return Promise.all(work);
   }
 
   /** These cards are gone: their pictures stop loading, so the new ones needn't wait behind them. */
   function clear(slot) {
-    for (const img of slots[slot].querySelectorAll('img')) pictures.clear(img);
+    for (const c of slots[slot].querySelectorAll('.card')) { c._pic = null; const img = c.querySelector('img'); if (img) pictures.clear(img); }
     slots[slot].replaceChildren();
+    at[slot] = 0;
+  }
+
+  /** Fewer results than before: what's left of them comes back into view. */
+  function settle() {
+    if (!mover.pos) return;
+    const most = Math.max(0, mover.content - mover.view);
+    if (mover.pos > most) mover.to(most, false);
+  }
+
+  /** Pictures: what's on the screen at once, then the rest, the nearest first. */
+  function fetchPictures() {
+    const seen = []; const rest = [];
+    slots.forEach((s, slot) => {
+      const sec = s.firstElementChild;
+      if (!sec) return;
+      const ahead = sec._screen; const behind = sec._strip ? 2 : ahead;
+      for (const c of sec.querySelectorAll('.card')) {
+        if (!c._pic) continue;
+        const d = Number(c.dataset.idx) - at[slot];
+        if (d >= -behind && d < ahead) seen.push(c); else rest.push([d < 0 ? 3 - d : d, c]);
+      }
+    });
+    feed.want(seen, rest.sort((a, b) => a[0] - b[0]).map((x) => x[1]));
   }
 
   function renderSection(slot, list, asGrid, max, t) {
@@ -148,14 +176,14 @@ export function searchView() {
     sec.dataset.slot = String(slot);
     sec.appendChild(shelfTitle(heading(slot, list.length, max)));
     const cards = (from, to) => list.slice(from, to).map((it, n) => {
-      const c = cardEl({ shape, image: it.icon || null, item: it, title: it.name || '', fresh: newEps.has(it, fresh) });
+      const c = cardEl({ shape, image: it.icon || null, item: it, title: it.name || '', fresh: newEps.has(it, fresh), wait: true });
       c.dataset.slot = String(slot); c.dataset.idx = String(from + n);
       return c;
     });
     let add; let first;
     if (asGrid) {
       const cols = gridColumns(shape, ((screen && screen.clientWidth) || 1920) - u(LEFT_W));
-      first = cols * (slot === 0 ? 4 : 3);
+      first = cols * (slot === 0 ? 4 : 3); sec._screen = first;
       add = (from, to) => {
         for (let i = from; i < Math.min(to, list.length); i += cols) {
           const row = document.createElement('div');
@@ -168,8 +196,13 @@ export function searchView() {
     } else {
       const strip = document.createElement('div');
       strip.className = 'strip';
-      sec.appendChild(strip);
-      first = FIRST_CARDS;
+      Object.assign(strip.style, { position: 'relative', overflow: 'visible', width: 'max-content', willChange: 'transform' });
+      const view = document.createElement('div');
+      view.className = 'strip-view';
+      view.appendChild(strip);
+      sec.appendChild(view);
+      sec._strip = createMover(view, strip, false);
+      first = FIRST_CARDS; sec._screen = first + 1;
       add = (from, to) => { strip.append(...cards(from, to)); return MORE_CARDS; };
     }
     const step = add(0, first);
@@ -179,6 +212,7 @@ export function searchView() {
         if (t !== token || !alive() || sec.parentNode !== slots[slot]) return;
         const n = sec.querySelectorAll('.card').length; // moving about may have brought them all in already
         add(n, n + step);
+        fetchPictures();
         more(n + step, MORE_EVERY_MS);
       }, wait);
     };
@@ -203,6 +237,7 @@ export function searchView() {
     found[slot] = list.length;
     clear(slot);
     if (list.length) slots[slot].append(renderSection(slot, list, asGrid, max, t));
+    fetchPictures(); settle();
     if (focusInside) keys.focusFirst();
     updateStatus();
     if (filter === 0 && !forceGrid) {
@@ -242,11 +277,21 @@ export function searchView() {
     reveal(c);
   }
 
-  function reveal(el) {
-    if (!screen || !el) return;
-    const strip = el.classList.contains('card') && el.parentElement.classList.contains('strip') ? el.parentElement : null;
-    if (strip) bringIntoView(el, strip, false, true);
-    if (right.contains(el)) bringIntoView(el, right, true, true);
+  /** Where an element starts inside another (however either has slid). */
+  function startIn(el, box, side) {
+    let n = 0;
+    for (let e = el; e && e !== box; e = e.offsetParent) n += e[side];
+    return n;
+  }
+
+  /** Just enough movement to show the whole of it (the highlight's own growth not counted). */
+  function reveal(el, smooth = true) {
+    if (!screen || !el || !right.contains(el)) return;
+    const sec = el.closest('.s-shelf, .s-grid');
+    if (sec && el.classList.contains('card')) { at[Number(el.dataset.slot)] = Number(el.dataset.idx); fetchPictures(); }
+    if (sec && sec._strip) sec._strip.show(el.offsetLeft, el.offsetLeft + el.offsetWidth, 0, smooth);
+    const top = startIn(el, mover.track, 'offsetTop');
+    mover.show(top, top + el.offsetHeight, 0, smooth);
   }
 
   const itemOf = (c) => hits[Number(c.dataset.slot)][Number(c.dataset.idx)];
@@ -265,10 +310,10 @@ export function searchView() {
   function remember() {
     if (!st) return;
     const f = active();
-    st.query = box.value; st.filter = filter; st.scrollTop = right.scrollTop;
+    st.query = box.value; st.filter = filter; st.scrollTop = mover.pos;
     st.focus = null;
     if (f && f.dataset && f.dataset.slot !== undefined && f.classList.contains('card')) {
-      st.focus = { slot: Number(f.dataset.slot), idx: Number(f.dataset.idx), left: f.parentElement.scrollLeft };
+      st.focus = { slot: Number(f.dataset.slot), idx: Number(f.dataset.idx), left: f.closest('.s-shelf')?._strip.pos || 0 };
     } else if (f && f.dataset && f.dataset.chip !== undefined) st.focus = { chip: Number(f.dataset.chip) };
   }
 
@@ -280,13 +325,14 @@ export function searchView() {
     }
     const f = st.focus;
     if (f && f.slot !== undefined) slots[f.slot].firstElementChild?._all?.(); // back where you were, however far along
-    right.scrollTop = st.scrollTop || 0;
+    if (st.scrollTop) { mover.to(st.scrollTop, false); settle(); }
     if (f && f.chip !== undefined) { chipRow.children[f.chip]?.focus({ preventScroll: true }); return; }
     if (f && f.slot !== undefined) {
       const c = slots[f.slot].querySelector(`.card[data-idx="${f.idx}"]`) || firstCard();
       if (c) {
-        if (c.parentElement.classList.contains('strip')) c.parentElement.scrollLeft = f.left || 0;
-        c.focus({ preventScroll: true }); reveal(c);
+        const strip = c.closest('.s-shelf')?._strip;
+        if (strip && f.left) strip.to(f.left, false);
+        landing = true; c.focus({ preventScroll: true }); landing = false; reveal(c, false);
         return;
       }
     }
@@ -301,65 +347,76 @@ export function searchView() {
       const sec = mountSection(root, 'search', {
         onReselect: () => keys.focusFirst(), // OK on the Search tab: onto the keyboard
         onDown: () => keys.focusFirst(),
+        parts: true,
       });
       bar = sec.bar; screen = sec.el;
       screen.dataset.ownScroll = '';
-      const page = document.createElement('div');
-      page.className = 'search';
-      box = pillInput(HINT, 'text');
-      box.className += ' s-box';
-      box.enterKeyHint = 'search';
-      box.spellcheck = false;
-      chipRow = document.createElement('div');
-      chipRow.className = 's-chips';
-      CHIPS.forEach((name, i) => {
-        const c = document.createElement('button');
-        c.type = 'button'; c.className = 's-chip'; c.textContent = name; c.dataset.chip = String(i);
-        chipRow.appendChild(c);
-      });
-      statusEl = document.createElement('p');
-      statusEl.className = 's-status';
-      slots = [0, 1, 2].map((i) => { const s = document.createElement('div'); s.className = 's-slot'; s.dataset.slot = String(i); return s; });
-      keys = createKeypad(box, { cols: 7 });
-      const left = document.createElement('div');
-      left.className = 's-left';
-      left.append(box, keys.el);
-      right = document.createElement('div');
-      right.className = 's-right';
-      right.append(chipRow, statusEl, ...slots);
-      page.append(left, right);
-      sec.page.appendChild(page);
+      sec.part(() => { if (!root) return; build(); sec.done(); });
 
-      if (typeof st.filter === 'number') filter = st.filter;
-      if (st.query) box.value = st.query;
-      paintChips();
+      function build() {
+        const page = document.createElement('div');
+        page.className = 'search';
+        box = pillInput(HINT, 'text');
+        box.className += ' s-box';
+        box.enterKeyHint = 'search';
+        box.spellcheck = false;
+        chipRow = document.createElement('div');
+        chipRow.className = 's-chips';
+        CHIPS.forEach((name, i) => {
+          const c = document.createElement('button');
+          c.type = 'button'; c.className = 's-chip'; c.textContent = name; c.dataset.chip = String(i);
+          chipRow.appendChild(c);
+        });
+        statusEl = document.createElement('p');
+        statusEl.className = 's-status';
+        slots = [0, 1, 2].map((i) => { const s = document.createElement('div'); s.className = 's-slot'; s.dataset.slot = String(i); return s; });
+        keys = createKeypad(box, { cols: 7 });
+        const left = document.createElement('div');
+        left.className = 's-left';
+        left.append(box, keys.el);
+        right = document.createElement('div');
+        right.className = 's-right';
+        right.style.overflow = 'hidden'; right.style.paddingBottom = '0';
+        const track = document.createElement('div');
+        track.className = 's-track';
+        Object.assign(track.style, { position: 'relative', willChange: 'transform', paddingBottom: `${u(48)}px` });
+        track.append(chipRow, statusEl, ...slots);
+        right.append(track);
+        mover = createMover(right, track, true);
+        page.append(left, right);
+        sec.page.appendChild(page);
 
-      listen(box, 'input', () => { clearTimeout(timer); timer = setTimeout(search, DEBOUNCE_MS); });
-      listen(chipRow, 'click', (e) => {
-        const c = e.target.closest('[data-chip]');
-        if (c) setFilter(Number(c.dataset.chip));
-      });
-      listen(page, 'click', (e) => { // pointer; the remote's OK is decided on key-up below
-        const c = e.target.closest('.card');
-        if (c) pick(c);
-      });
-      listen(root, 'activate', (e) => { const c = e.target.closest && e.target.closest('[data-chip]'); if (c) c.click(); });
-      listen(screen, 'focusin', (e) => reveal(e.target));
-      listen(document, 'keyup', (e) => {
-        if (e.keyCode !== K.ENTER) return;
-        const wasHold = held; const pending = holdTimer !== null; const c = holdCard;
-        clearTimeout(holdTimer); holdTimer = null; held = false; holdCard = null;
-        if (pending && !wasHold && root && c && c === active()) pick(c);
-      });
-      nav.register(root);
+        if (typeof st.filter === 'number') filter = st.filter;
+        if (st.query) box.value = st.query;
+        paintChips();
 
-      loadLibrary();
-      if (st.query !== undefined) search().then(() => { if (root && !tabFocused()) restore(); });
-      else if (!tabFocused()) keys.focusFirst();
-      cancelTour = coach.show('search', [
-        { target: keys.el, title: COACH_STEPS[0][0], body: COACH_STEPS[0][1] },
-        { target: chipRow, title: COACH_STEPS[1][0], body: COACH_STEPS[1][1] },
-      ], alive);
+        listen(box, 'input', () => { clearTimeout(timer); timer = setTimeout(search, DEBOUNCE_MS); });
+        listen(chipRow, 'click', (e) => {
+          const c = e.target.closest('[data-chip]');
+          if (c) setFilter(Number(c.dataset.chip));
+        });
+        listen(page, 'click', (e) => { // pointer; the remote's OK is decided on key-up below
+          const c = e.target.closest('.card');
+          if (c) pick(c);
+        });
+        listen(root, 'activate', (e) => { const c = e.target.closest && e.target.closest('[data-chip]'); if (c) c.click(); });
+        listen(screen, 'focusin', (e) => { if (!landing) reveal(e.target); });
+        listen(document, 'keyup', (e) => {
+          if (e.keyCode !== K.ENTER) return;
+          const wasHold = held; const pending = holdTimer !== null; const c = holdCard;
+          clearTimeout(holdTimer); holdTimer = null; held = false; holdCard = null;
+          if (pending && !wasHold && root && c && c === active()) pick(c);
+        });
+        nav.register(root);
+
+        loadLibrary();
+        if (st.query !== undefined) search().then(() => { if (root && !tabFocused()) restore(); });
+        else if (!tabFocused()) keys.focusFirst();
+        cancelTour = coach.show('search', [
+          { target: keys.el, title: COACH_STEPS[0][0], body: COACH_STEPS[0][1] },
+          { target: chipRow, title: COACH_STEPS[1][0], body: COACH_STEPS[1][1] },
+        ], alive);
+      }
     },
     onKey(e) {
       const k = e.keyCode; const f = active();
@@ -384,18 +441,19 @@ export function searchView() {
     /** Back from the results or the chips: to the keyboard. On the keyboard: TopBar.back. */
     onBack() {
       const f = active();
-      if (!root || !f || !root.contains(f) || keys.has(f) || bar.el.contains(f)) return false;
+      if (!root || !keys || !f || !root.contains(f) || keys.has(f) || bar.el.contains(f)) return false;
       keys.focusFirst();
       return true;
     },
     unmount() {
       if (keys) keys.destroy();
-      if (root && screen) remember();
+      if (root && keys) remember(); // (not if you moved on before it was built)
       token++;
       cancelTour(); coach.dismiss();
       clearTimeout(timer); clearTimeout(holdTimer);
       for (const [el, ev, fn] of listeners) el.removeEventListener(ev, fn);
       listeners.length = 0;
+      feed.stop();
       root = screen = bar = box = chipRow = statusEl = slots = null;
       hits = [[], [], []];
     },

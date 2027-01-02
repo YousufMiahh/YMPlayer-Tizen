@@ -6,7 +6,7 @@
 // of thousands of channels costs the same as one of ten. The highlight is a time ("cursor"), so
 // moving up or down lands on whatever is on at that time in the next row.
 import * as pictures from '../pictures.js';
-import { createVList } from './vlist.js';
+import { createVList, timing, HELD_MS } from './vlist.js';
 import { u } from './theme.js';
 import * as Guide from '../guide.js';
 
@@ -114,7 +114,7 @@ export function createEpgGrid(o) {
 
   let channels = []; let sel = 0; let top = 0; let rowH = ROW_H;
   let windowStart = 0; let cursor = 0; let tick = null; let hold = null;
-  let paintedFocus = null;
+  let paintedFocus = null; let movedAt = 0;
 
   // The stage size is asked for (and may be measured from the page) once per redraw or key
   // press, not once per row: every row of one paint is laid out against the same numbers.
@@ -165,6 +165,19 @@ export function createEpgGrid(o) {
     c.append(num, logo, name);
     return c;
   }
+  /** A used row, for another channel. */
+  function rebindRow(i, row) {
+    const ch = channels[i];
+    if (row.dataset.ch !== String(ch.id)) {
+      row.dataset.ch = String(ch.id);
+      const img = row.querySelector('.g-logo img');
+      pictures.clear(img); pictures.load(img, ch.icon, ch);
+    }
+    row.querySelector('.g-num').textContent = ch.num == null || ch.num === '' ? String(i + 1) : String(ch.num);
+    row.querySelector('.g-name').textContent = ch.name || '';
+    sigs.delete(row); drawn.delete(row);
+    renderRow(i, row);
+  }
 
   function progCell(cls, left, width, text) {
     const d = document.createElement('div');
@@ -193,11 +206,25 @@ export function createEpgGrid(o) {
       const hl = selRow && f && p.start <= cursor && cursor < p.stop;
       const onNow = p.start <= now && now < p.stop;
       const c = progCell(`g-prog${hl ? ' hl' : onNow ? ' on-now' : ''}`, r.left, r.width, showsTitle(r.width) ? (p.title || '') : null);
+      c._p = p;
       box.appendChild(c);
     }
   }
 
-  /** A row's look depends on these; the row is only rebuilt when they change. */
+  /** Only the highlight moved: the programmes are where they were. */
+  function markProgs(box, i) {
+    const selRow = i === sel; const f = focused(); const now = nowSec();
+    for (const c of box.children) {
+      const p = c._p; const hl = selRow && f && (!p || (p.start <= cursor && cursor < p.stop));
+      c.className = `g-prog${p ? '' : ' g-none'}${hl ? ' hl' : p && p.start <= now && now < p.stop ? ' on-now' : ''}`;
+    }
+  }
+
+  /** What the programmes in a row and their places depend on. */
+  const layoutOf = (i) => { const l = Guide.get(channels[i].id); return [channels[i].id, windowStart, l ? l.length : -1, size().w].join('|'); };
+  const drawn = new WeakMap(); // row -> its layoutOf
+
+  /** A row's look depends on these; it is only touched when they change. */
   function sig(i) {
     const ch = channels[i];
     const list = Guide.get(ch.id);
@@ -221,15 +248,16 @@ export function createEpgGrid(o) {
     const s = sig(i);
     const list = Guide.get(ch.id);
     if (sigs.get(row) === s && lists.get(row) === list) return row;
-    sigs.set(row, s); lists.set(row, list);
+    const where = layoutOf(i); const same = drawn.get(row) === where && lists.get(row) === list;
+    sigs.set(row, s); lists.set(row, list); drawn.set(row, where);
     row.classList.toggle('sel', i === sel);
-    fillProgs(row.querySelector('.g-progs'), i);
+    if (same) markProgs(row.lastChild, i); else fillProgs(row.lastChild, i);
     return row;
   }
 
   const vlist = createVList({
     scroller: rowsEl, pitch: rowH, cellHeight: rowH, overscan: 2, freeScroll: true,
-    render: (i, cell) => renderRow(i, cell),
+    render: (i, cell) => renderRow(i, cell), rebind: rebindRow, onRetire: (row) => { const img = row.querySelector('.g-logo img'); if (!img.naturalWidth) { pictures.clear(img); delete row.dataset.ch; } },
   });
   vlist.body.classList.add('g-body');
 
@@ -258,7 +286,8 @@ export function createEpgGrid(o) {
 
   /** @param defer a redraw follows at once: it draws the rows (one paint, not two) */
   function scrollTo(animate, defer = false) {
-    vlist.body.style.transition = animate ? `transform ${SCROLL_MS}ms var(--ease-out)` : 'none';
+    const now = Date.now(); const gap = now - movedAt; movedAt = now; // a key held down: an even glide, as the lists do
+    vlist.body.style.transition = animate ? (gap < HELD_MS ? timing(gap).css : `transform ${SCROLL_MS}ms var(--ease-out)`) : 'none';
     vlist.select(sel, { scroll: (sel - top) * rowH, silent: true, defer });
   }
 

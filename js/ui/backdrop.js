@@ -129,16 +129,22 @@ async function sampleUrl(url) {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const blob = await res.blob();
+  const small = (pic) => {
+    const cv = document.createElement('canvas');
+    cv.width = 12; cv.height = 12;
+    const ctx = cv.getContext('2d', { willReadFrequently: true });
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(pic, 0, 0, 12, 12);
+    return ctx.getImageData(0, 0, 12, 12).data;
+  };
+  // (decoded off to the side: a poster of 1000x1500 would hold the page up for long enough to see)
+  const bmp = typeof createImageBitmap === 'function' ? await createImageBitmap(blob).catch(() => null) : null;
+  if (bmp) { const d = small(bmp); bmp.close(); return d; }
   const obj = URL.createObjectURL(blob);
   try {
     const img = new Image();
     await new Promise((ok, bad) => { img.onload = ok; img.onerror = bad; img.src = obj; });
-    const cv = document.createElement('canvas');
-    cv.width = 12; cv.height = 12;
-    const ctx = cv.getContext('2d');
-    ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(img, 0, 0, 12, 12);
-    return ctx.getImageData(0, 0, 12, 12).data;
+    return small(img);
   } finally {
     URL.revokeObjectURL(obj);
   }

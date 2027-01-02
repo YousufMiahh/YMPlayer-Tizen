@@ -51,6 +51,9 @@ export const POSTER_COL_W = u(178);
 export const POSTER_CELL_H = u(12 + 225 + 10 + 12) + 2 * u(15) * 1.15; // image + two title lines
 export const POSTER_GAP = u(10);
 const SLIDE = u(56);
+/** While the page fades in, only the pictures on the screen are fetched. */
+const CALM_MS = 450;
+const reduced = () => !!(globalThis.matchMedia && globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
 // Live TV stage (BrowseActivity.applyMode) in px.
 const PAD = u(48); const GAP36 = u(36); const TOP = u(16); const BOTTOM = u(24);
@@ -95,6 +98,10 @@ export function browseView(type) {
   const live = type === LIVE;
   const section = live ? 'live' : type === MOVIE ? 'movies' : 'series';
 
+  // The rows and posters of the last visit, pictures and all: the next one fills them in again rather
+  // than making new ones (a screenful or two; the section opens afresh all the same).
+  let used = { cats: [], cells: [], catSize: null, size: null };
+
   return function create() {
     let root = null; let params; let st; let bar; let screen;
     let catsBox; let catScroller; let catHint; let mid; let searchBox; let keys; let frame; let contentScroller;
@@ -109,7 +116,7 @@ export function browseView(type) {
     let mode = 'list'; let guide = null; let guideEl = null; let guideHint = null; let browseEl = null;
     let guideChannel = null; let guideProg; let guideLoaded = false; let guideDialog = false;
     let layoutTimer = null; let followRaf = 0;
-    const off = [];
+    const off = []; const feed = pictures.createFeed();
 
     const alive = () => root !== null;
     const listen = (target, ev, fn, opt) => { target.addEventListener(ev, fn, opt); off.push(() => target.removeEventListener(ev, fn, opt)); };
@@ -132,28 +139,69 @@ export function browseView(type) {
       const on = !hideActive && i === activeIdx;
       if (el && el.dataset.cat === c.id) { el.classList.toggle('active', on); return el; }
       const b = rowCell({ title: c.name, trail: c.num || '' });
-      b.classList.add('cat');
+      b.classList.add('cat'); b._title = b.querySelector('.rc-title');
       b.classList.toggle('active', on);
       b.dataset.cat = c.id;
       b.tabIndex = -1;
       return b;
     }
 
+    /** A used category row, for another one. */
+    function rebindCat(i, el) {
+      const c = cats[i];
+      if (el.dataset.cat !== c.id || el._title.textContent !== c.name) { el.dataset.cat = c.id; el._title.textContent = c.name; }
+      setTrail(el, c.num || '');
+      el.classList.toggle('active', !hideActive && i === activeIdx);
+    }
+
+    function setTrail(el, trail) {
+      let t = el.querySelector('.rc-trail');
+      if (!trail) { if (t) t.remove(); return; }
+      if (!t) { t = document.createElement('span'); t.className = 'rc-trail'; el.appendChild(t); }
+      if (t.textContent !== trail) t.textContent = trail;
+    }
+
+    /** This cell's picture, fetched when its turn comes (feed). A cell filled in again keeps the one it has. */
+    function wantPicture(el, it) {
+      el._url = it.icon || '';
+      el._pic = (over) => pictures.load(el._img, it.icon, it, { over, ok: () => { el._has = true; } });
+    }
+    function setArt(el, it) {
+      el.dataset.id = it.id; el._name = it.name;
+      if (it.icon) el.dataset.art = it.icon; else delete el.dataset.art;
+    }
+    /** A used cell takes another item: @returns false if it's the same one, picture and all. */
+    function another(el, it) {
+      if (el.dataset.id === it.id && el._name === it.name && el._url === (it.icon || '')) { // (the name too: another account's ids are other titles)
+        if (!el._has && !el._pic) wantPicture(el, it); return false; }
+      pictures.clear(el._img); el._has = false;
+      setArt(el, it); wantPicture(el, it);
+      return true;
+    }
+    /** Off the screen: a picture still on its way isn't worth waiting for. */
+    function retired(el) {
+      if (el._has || el._pic) return;
+      pictures.clear(el._img); // (back on the screen, rebind asks again)
+    }
+
+    const channelNum = (it, i) => (it.num == null || it.num === '' ? String(i + 1) : String(it.num));
     function channelCell(i, el) {
       const it = items[i];
       const trail = favSet.has(it.id) ? '♥' : '';
-      if (el && el.dataset.id === it.id) {
-        let t = el.querySelector('.rc-trail');
-        if (trail && !t) { t = document.createElement('span'); t.className = 'rc-trail'; el.appendChild(t); }
-        if (t) { t.textContent = trail; t.hidden = !trail; }
-        return el;
-      }
-      const b = rowCell({ num: it.num == null || it.num === '' ? String(i + 1) : String(it.num), logo: it.icon || '', item: it, title: it.name || '', trail });
+      if (el && el.dataset.id === it.id) { setTrail(el, trail); return el; }
+      const b = rowCell({ num: channelNum(it, i), logo: '', item: it, title: it.name || '', trail, picture: false });
       b.classList.add('channel');
-      b.dataset.id = it.id;
+      b._img = b.querySelector('img'); b._num = b.querySelector('.rc-num'); b._title = b.querySelector('.rc-title');
+      setArt(b, it); wantPicture(b, it);
       b.tabIndex = -1;
-      if (it.icon) b.dataset.art = it.icon;
       return b;
+    }
+    function rebindChannel(i, el) {
+      const it = items[i];
+      another(el, it);
+      el._num.textContent = channelNum(it, i);
+      el._title.textContent = it.name || '';
+      setTrail(el, favSet.has(it.id) ? '♥' : '');
     }
 
     /** The channel's logo in the info panel. */
@@ -163,31 +211,33 @@ export function browseView(type) {
       pictures.load(img, it.icon, it, { ok: () => { img.hidden = false; }, none: () => { img.hidden = true; } });
     }
 
+    const posterTitle = (it) => (favSet.has(it.id) ? `♥ ${it.name || ''}` : (it.name || ''));
+    /** The title, ✓ and New Episode of a poster. */
+    function posterMarks(el, it) {
+      const title = posterTitle(it);
+      if (el._title.textContent !== title) el._title.textContent = title;
+      const watched = watchedSet.has(itemKey(it)); const fresh = newEps.has(it, freshSet);
+      const art = el._art; const w = art.querySelector('.watched-badge'); const n = art.querySelector('.new-badge');
+      if (watched && !w) art.insertBefore(watchedBadge(), n); else if (!watched && w) w.remove();
+      if (fresh && !n) art.appendChild(newBadge()); else if (!fresh && n) n.remove();
+    }
+
     function posterCell(i, el) {
       const it = items[i];
-      const title = favSet.has(it.id) ? `♥ ${it.name || ''}` : (it.name || '');
-      const watched = watchedSet.has(itemKey(it));
-      if (el && el.dataset.id === it.id) {
-        el.querySelector('.title').textContent = title;
-        const badge = el.querySelector('.watched-badge');
-        if (watched && !badge) el.querySelector('.art').appendChild(watchedBadge());
-        else if (!watched && badge) badge.remove();
-        return el;
-      }
+      if (el && el.dataset.id === it.id) { posterMarks(el, it); return el; }
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'poster-cell'; b.tabIndex = -1;
-      b.dataset.id = it.id;
-      if (it.icon) b.dataset.art = it.icon;
       const art = document.createElement('span'); art.className = 'art';
       const img = document.createElement('img'); img.alt = ''; img.decoding = 'async';
       art.appendChild(img);
-      pictures.load(img, it.icon, it);
-      if (watched) art.appendChild(watchedBadge());
-      if (newEps.has(it, freshSet)) art.appendChild(newBadge());
-      const name = document.createElement('span'); name.className = 'title'; name.textContent = title;
+      const name = document.createElement('span'); name.className = 'title';
       b.append(art, name);
+      b._art = art; b._img = img; b._title = name;
+      setArt(b, it); wantPicture(b, it);
+      posterMarks(b, it);
       return b;
     }
+    function rebindPoster(i, el) { another(el, items[i]); posterMarks(el, items[i]); }
 
     // ------------------------------------------------------------ DOM
 
@@ -208,12 +258,6 @@ export function browseView(type) {
       searchBox.className += ' b-search';
       searchBox.enterKeyHint = 'search';
       searchBox.hidden = true;
-      // The search keyboard: over the category list while you type (Netflix keeps it at the left),
-      // so the results keep their full width. The TV's own keyboard never comes up.
-      keys = createKeypad(searchBox);
-      keys.el.classList.add('b-keys');
-      keys.el.hidden = true;
-      catsBox.appendChild(keys.el);
       frame = document.createElement('div'); frame.className = 'b-frame';
       contentScroller = document.createElement('div'); contentScroller.className = live ? 'b-channels' : 'b-grid';
       emptyEl = document.createElement('div'); emptyEl.className = 'b-empty';
@@ -241,19 +285,21 @@ export function browseView(type) {
 
       catList = createVList({
         scroller: catScroller, pitch: CAT_ROW_H + ROW_GAP, cellHeight: CAT_ROW_H, padTop: u(8), padBottom: u(8),
-        render: catCell, onSelect: onCatSelected,
+        render: catCell, rebind: rebindCat, cells: used.cats, steady: true, size: used.catSize, onSelect: onCatSelected, glide: true,
       });
-      catGlider = createGlider(catList.body, { rows: '.row-cell' });
+      catGlider = createGlider(catList.body, { rows: '.row-cell', timing: catList.timing });
       if (live) {
         content = createVList({
           scroller: contentScroller, pitch: CHANNEL_ROW_H + ROW_GAP, cellHeight: CHANNEL_ROW_H,
-          render: channelCell, onSelect: onContentSelected,
+          render: channelCell, rebind: rebindChannel, cells: used.cells, steady: true, size: used.size, onRetire: retired, onCells: feed.want, onSelect: onContentSelected,
+          glide: true,
         });
-        contentGlider = createGlider(content.body, { rows: '.row-cell' });
+        contentGlider = createGlider(content.body, { rows: '.row-cell', timing: content.timing });
       } else {
         content = createVList({
           scroller: contentScroller, pitch: POSTER_CELL_H + POSTER_GAP, cellHeight: POSTER_CELL_H, colWidth: POSTER_COL_W,
-          padTop: u(10), padBottom: u(30), render: posterCell, onSelect: onContentSelected,
+          padTop: u(10), padBottom: u(30), render: posterCell, rebind: rebindPoster, cells: used.cells, steady: true, size: used.size, onRetire: retired, onCells: feed.want,
+          onSelect: onContentSelected, glide: true,
           viewportWidth: 1920 - u(2 * 48 + 300 + 36), // only if the page has no layout yet
         });
       }
@@ -429,9 +475,11 @@ export function browseView(type) {
       paintActive();
       const token = ++loadToken;
       const searching = cat.id === B.SEARCH;
+      if (searching) makeKeys();
+      const moved = searchBox.hidden === searching; // the box comes or goes: the list under it changes size
       searchBox.hidden = !searching;
       if (!searching) showKeys(false);
-      content.relayout();
+      if (moved) content.relayout();
       if (searching) {
         show(searchResults, false, o);
         if (focusContent) openKeyboard(); // OK or ▶ on "Search": straight into the box
@@ -463,8 +511,15 @@ export function browseView(type) {
       content.setCount(list.length, keep);
     }
 
+    let sliding = null;
     function slideIn() {
       const d = slideDir * SLIDE;
+      if (sliding) { sliding.cancel(); sliding = null; }
+      if (typeof contentScroller.animate === 'function' && !reduced()) { // (without the page being laid out just to start it)
+        sliding = contentScroller.animate([{ opacity: 0, transform: `translateY(${d}px)` }, { opacity: 1, transform: 'translateY(0)' }],
+          { duration: 380, easing: 'cubic-bezier(0.25, 1, 0.5, 1)' }); // --ease-out
+        return;
+      }
       const s = contentScroller.style;
       s.transition = 'none'; s.opacity = '0'; s.transform = `translateY(${d}px)`;
       void contentScroller.offsetWidth;
@@ -813,8 +868,23 @@ export function browseView(type) {
 
     // ------------------------------------------------------------ search
 
+    /**
+     * The search keyboard: over the category list while you type (Netflix keeps it at the left),
+     * so the results keep their full width. The TV's own keyboard never comes up. Made when it's
+     * first wanted: most visits never do.
+     */
+    function makeKeys() {
+      if (keys) return;
+      keys = createKeypad(searchBox);
+      keys.el.classList.add('b-keys');
+      keys.el.hidden = true;
+      catsBox.appendChild(keys.el);
+    }
+
     /** The keyboard over the categories (on), or the categories again (off). */
     function showKeys(on) {
+      if (on) makeKeys();
+      if (!keys) return;
       if (keys.has(document.activeElement) && !on) document.activeElement.blur();
       keys.el.hidden = !on;
       catsBox.classList.toggle('typing', on);
@@ -961,9 +1031,12 @@ export function browseView(type) {
       params = p || {};
       st = params.browse || (params.browse = {});
       const restoring = !!st.saved;
-      const m = mountSection(root, section, { onDown: focusTopCategory, onReselect: focusTopCategory });
+      const m = mountSection(root, section, { onDown: focusTopCategory, onReselect: focusTopCategory, parts: true });
       bar = m.bar; screen = m.el;
+      const wait = m.turn();
+      if (wait) { await wait; if (!alive()) return; }
       build(m.page);
+      feed.calm(CALM_MS);
 
       listen(screen, 'focusin', onFocusIn);
       listen(document, 'keyup', onKeyUp);
@@ -995,12 +1068,16 @@ export function browseView(type) {
       let err = null;
       try { rawCats = await B.visibleCategories(type); } catch (e) { rawCats = []; err = e; }
       if (!alive()) return;
+      await m.turn();
+      if (!alive()) return;
       setSpinner(false);
       setCats(B.buildCategoryList(type, rawCats));
       catList.setCount(cats.length);
       if (err) emptyEl.textContent = B.catError(api.errorMessage(err));
 
-      if (restoring) { await restore(); return; }
+      await m.turn();
+      if (!alive()) return;
+      if (restoring) { const back = restore(); m.done(); await back; return; }
 
       const start = B.startIndex(type, cats);
       picked = false; hideActive = true; // nothing marked until you pick a category yourself
@@ -1011,7 +1088,9 @@ export function browseView(type) {
         cancelTour = coach.show(B.tourKey(type), B.tourSteps(type, { cats: catsBox, mid, info: info && info.el }), alive);
       }, B.TOUR_DELAY_MS);
       // (as on Android, opening the start category replaces the categories error text straight away)
-      await openCategory(cats[start], start, false);
+      const opened = openCategory(cats[start], start, false);
+      m.done();
+      await opened;
     }
 
     /** Coming back from the player / details: everything where it was (the Activity was kept). */
@@ -1039,7 +1118,7 @@ export function browseView(type) {
 
     function unmount() {
       if (keys) keys.destroy();
-      if (root) saveState();
+      if (root && content) saveState(); // (not if you moved on before it was built)
       for (const t of [pendingCat, pendingEpg, pendingSearch, tourTimer, layoutTimer]) clearTimeout(t);
       if (followRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(followRaf);
       if (guide) guide.destroy();
@@ -1051,10 +1130,13 @@ export function browseView(type) {
       off.forEach((f) => f()); off.length = 0;
       if (catGlider) catGlider.destroy();
       if (contentGlider) contentGlider.destroy();
-      if (catList) catList.destroy();
-      if (content) content.destroy();
+      if (catList && content) {
+        const size = searchBox.hidden ? content.size : null; // (shorter under the search box)
+        used = { catSize: catList.size, size, cats: catList.destroy(), cells: content.destroy() };
+      }
+      feed.stop();
       loadToken++; searchToken++;
-      root = null; info = null; preview = null; catList = null; content = null; catGlider = contentGlider = null;
+      keys = null; root = null; info = null; preview = null; catList = null; content = null; catGlider = contentGlider = null;
       guide = null; guideEl = null; guideHint = null; browseEl = null; mode = 'list'; guideChannel = null; guideDialog = false;
     }
 

@@ -385,6 +385,29 @@ describe('storage backends', () => {
   });
 });
 
+describe('a long list is saved in parts', () => {
+  const long = (n, tag) => Array.from({ length: n }, (_, i) => ({ id: `${tag}${i}` }));
+  it('and comes back whole, in order; a shorter or smaller one later leaves nothing behind', async () => {
+    const fake = fakeIdb(); const b = repo.idbBackend(fake);
+    const a = long(repo.PART * 3 + 7, 'a');
+    await b.put('x', a);
+    expect(Math.max(...[...fake.data.values()].map((v) => v.length || 0))).toBeLessThanOrEqual(repo.PART);
+    expect(await repo.idbBackend(fake).get('x')).toEqual(a);
+    expect(b.keys()).toEqual(['x']);
+    const c = long(repo.PART + 1, 'c'); await b.put('x', c);
+    expect(await b.get('x')).toEqual(c); expect(fake.data.size).toBe(3);
+    await b.put('x', long(2, 'd')); expect(await b.get('x')).toEqual(long(2, 'd')); expect(fake.data.size).toBe(1);
+    await b.put('x', a); await b.del('x'); expect(fake.data.size).toBe(0);
+  });
+  it('one saved whole by an earlier version still reads; one with a part missing counts as not there', async () => {
+    const fake = fakeIdb(); const b = repo.idbBackend(fake); const a = long(repo.PART * 2, 'a');
+    await b.put('x', [1]); fake.data.set('x', a);
+    expect(await b.get('x')).toEqual(a);
+    await b.put('x', a); fake.data.delete('x#1');
+    expect(await b.get('x')).toBeUndefined(); expect(b.has('x')).toBe(false);
+  });
+});
+
 /** Just enough of IndexedDB for idbBackend (async callbacks like the real thing). */
 function fakeIdb() {
   const data = new Map();
@@ -392,11 +415,12 @@ function fakeIdb() {
   const db = {
     createObjectStore() {},
     transaction() {
-      const t = {};
+      const t = {}; let open = 0; // finished once everything asked of it has been answered (and that asked for nothing more)
+      const ask = (fn) => { const r = {}; open++; later(() => { r.result = fn(); if (r.onsuccess) r.onsuccess(); open--; if (!open && t.oncomplete) later(t.oncomplete); }); return r; };
       const os = {
-        get(k) { const r = {}; later(() => { r.result = data.get(k); if (r.onsuccess) r.onsuccess(); later(() => t.oncomplete && t.oncomplete()); }); return r; },
-        put(v, k) { const r = {}; later(() => { data.set(k, structuredClone(v)); if (r.onsuccess) r.onsuccess(); later(() => t.oncomplete && t.oncomplete()); }); return r; },
-        delete(k) { const r = {}; later(() => { data.delete(k); if (r.onsuccess) r.onsuccess(); later(() => t.oncomplete && t.oncomplete()); }); return r; },
+        get: (k) => ask(() => data.get(k)),
+        put: (v, k) => { const copy = structuredClone(v); return ask(() => { data.set(k, copy); }); },
+        delete: (k) => ask(() => { data.delete(k); }),
       };
       t.objectStore = () => os;
       return t;

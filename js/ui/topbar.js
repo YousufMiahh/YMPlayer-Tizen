@@ -104,7 +104,7 @@ export function createTopBar(current, opts = {}) {
   el.append(brand, track, clock);
 
   const glide = { shown: false, x: -1, w: -1 };
-  let dwell = null;
+  let dwell = null; let glidAt = 0; // when the highlight last set off
 
   function setPill(x, w, animate) {
     // only the slide is animated (the graphics chip does that); its width simply becomes the tab's
@@ -138,12 +138,14 @@ export function createTopBar(current, opts = {}) {
       pillFace.style.opacity = '1';
       pillFace.style.transform = 'scale(1)';
     }
+    const starting = !glide.shown;
     glide.shown = true;
     el.classList.add('has-focus');
-    setPill(fx, tw, false);
+    const resting = !starting && Date.now() - glidAt > GLIDE_MS + 50; // it's at fx already: nothing has to be worked out before it sets off
+    if (!resting || fx === tx) setPill(fx, tw, false);
     if (fx !== tx) {
-      void pill.offsetWidth;
-      setPill(tx, tw, true);
+      if (!resting) void pill.offsetWidth;
+      setPill(tx, tw, true); glidAt = Date.now();
     }
   }
 
@@ -238,14 +240,14 @@ function afterDrawn(fn) {
 }
 
 /** Fade a page in after a tab switch, with a small slide, as the old one fades out (the bar itself stays still). */
-export function animateIn(page, old = null) {
+export function animateIn(page, old = null, built = (fn) => fn()) {
   const dir = enterDirection;
   enterDirection = 0;
   if (!dir || !page) { if (old) old.remove(); return false; }
   page.style.transition = 'none';
   page.style.opacity = '0';
   page.style.transform = `translateX(${dir * PAGE_SHIFT}px)`;
-  afterDrawn(() => {
+  built(() => afterDrawn(() => {
     page.style.transition = `opacity ${PAGE_MS}ms var(--ease-std), transform ${PAGE_MS}ms var(--ease-out)`;
     page.style.opacity = '1';
     page.style.transform = 'none';
@@ -253,19 +255,48 @@ export function animateIn(page, old = null) {
     old.style.transition = `opacity ${LEAVE_MS}ms var(--ease-std)`;
     old.style.opacity = '0';
     setTimeout(() => old.remove(), LEAVE_MS + 40);
-  });
+  }));
   return true;
+}
+
+/** However long a page takes to build, it starts to show after this. */
+const BUILT_MS = 600;
+/**
+ * Building a page in parts. Arriving by resting on its tab, nothing of the new page shows yet: each part
+ * gets a turn of its own, so the highlight and the old page never stand still for the whole of it,
+ * and the page fades in once the last is done. Otherwise it's all done on the spot.
+ */
+function createParts(split) {
+  let waiting = null; let fade = null; let done = false;
+  return {
+    /** fn now, or in its turn. */
+    part(fn) { if (split && !done) setTimeout(fn, 0); else fn(); },
+    /** The same, to await. */
+    turn: () => (split && !done ? new Promise((r) => { setTimeout(r, 0); }) : undefined),
+    done() {
+      if (done) return;
+      done = true;
+      if (fade) fade();
+      if (waiting) waiting();
+    },
+    /** A key that needs the page to be there: kept until it is. */
+    after: (fn) => fn && (() => { if (split && !done) waiting = () => { if (tabFocused()) fn(); }; else fn(); }),
+    built(fn) { if (done) { fn(); return; } fade = () => { fade = null; fn(); }; setTimeout(() => { if (fade) fade(); }, BUILT_MS); },
+  };
 }
 
 /**
  * Mount a section screen: top bar + page container, section background, entry animation, and
  * artwork tinting (focusing any element with data-art re-tints the background).
- * @returns {{ bar, page, el }}
+ * @param opts.parts  the screen builds its page in parts (createParts), and calls done() after the last
+ * @returns {{ bar, page, el, part, turn, done }}
  */
 export function mountSection(root, current, opts = {}) {
+  const parts = createParts(!!opts.parts && enterDirection !== 0 && pendingTab === current);
+  if (!opts.parts) parts.done();
   const el = document.createElement('div');
   el.className = `section-screen section-${current}`;
-  const bar = createTopBar(current, opts);
+  const bar = createTopBar(current, { ...opts, onDown: parts.after(opts.onDown), onReselect: parts.after(opts.onReselect) });
   const page = document.createElement('div');
   page.className = 'section-page';
   el.append(bar.el, page);
@@ -274,12 +305,12 @@ export function mountSection(root, current, opts = {}) {
   root.insertBefore(el, old);
   backdrop.setSection(current, enterDirection ? COLOUR_AFTER_MS : 0);
   bar.claimFocus();
-  animateIn(page, old);
+  animateIn(page, old, parts.built);
   if (opts.tint !== false) page.addEventListener('focusin', (e) => {
     const art = e.target.closest && e.target.closest('[data-art]');
     if (art && art.dataset.art) backdrop.tint(art.dataset.art);
   });
-  return { bar, page, el };
+  return { bar, page, el, part: parts.part, turn: parts.turn, done: parts.done };
 }
 
 export const _state = () => ({ enterDirection, lastX, lastW, glideHandoff, pendingTab });

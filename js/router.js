@@ -36,13 +36,13 @@ export function createRouter() {
     top.view = null;
     const old = keep ? root.querySelector(':scope > :not(.leaving)') : null; // the next screen fades it out (topbar.js): until then it's only a picture
     keep = false;
-    if (old) old.classList.add('leaving');
+    if (old) old.dataset.leaving = ''; // (the class waits until the focus has gone: taking that away with new styles due would work them all out twice)
     try { view.unmount(); } catch (err) { console.error(`View "${top.name}" unmount failed`, err); }
     coach.dismiss(); // whatever the view did (or threw): its tutorial overlay goes with it
     if (old) {
       const a = document.activeElement;
       if (a && old.contains(a)) a.blur();
-      old.setAttribute('inert', '');
+      old.classList.add('leaving'); // nothing in it can be moved onto any more (nav.js)
       for (const c of [...root.children]) if (c !== old) c.remove();
       setTimeout(() => old.remove(), 1500); // whatever happens
     } else root.replaceChildren();

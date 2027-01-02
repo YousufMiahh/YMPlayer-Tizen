@@ -22,29 +22,29 @@ export function register(container) {
 }
 
 function isVisible(el) {
-  if (el.disabled || el.hidden || el.closest('[inert]')) return false;
+  if (el.disabled || el.hidden || el.closest('[inert], .leaving')) return false;
   if (el.getAttribute('aria-disabled') === 'true') return false;
   if (getComputedStyle(el).visibility === 'hidden') return false;
   const r = el.getBoundingClientRect();
   return r.width > 0 && r.height > 0;
 }
 
-function focusables(root) {
-  return [...root.querySelectorAll(SELECTOR)].filter(isVisible);
-}
+const focusables = (root) => root.querySelectorAll(SELECTOR);
+/** The first one that can really be moved onto (finding out takes the browser a while, so no more are asked about than it takes). */
+const firstVisible = (list) => { for (const el of list) if (isVisible(el)) return el; return null; };
 
 function allFocusables() {
-  const out = [];
+  const out = new Set();
   for (const c of containers) {
     if (!c.isConnected) { containers.delete(c); continue; }
-    for (const el of focusables(c)) if (!out.includes(el)) out.push(el);
+    for (const el of focusables(c)) out.add(el);
   }
-  return out;
+  return [...out];
 }
 
 export function focusFirst(container) {
   if (!container) return false;
-  const el = focusables(container)[0];
+  const el = firstVisible(focusables(container));
   if (el) el.focus();
   return !!el;
 }
@@ -73,8 +73,9 @@ function barFilter(all, cur, dir) {
 export function moveFocus(dir) {
   const cur = document.activeElement;
   const all = barFilter(allFocusables(), cur, dir);
-  if (!cur || !all.includes(cur)) {
-    if (all[0]) { focusEl(all[0]); return document.activeElement === all[0]; }
+  if (!cur || !all.includes(cur) || !isVisible(cur)) {
+    const first = firstVisible(all);
+    if (first) { focusEl(first); return document.activeElement === first; }
     return false;
   }
   // The end of a row of cards is the end: Right never carries on into another row.
@@ -90,6 +91,7 @@ export function moveFocus(dir) {
   for (const el of all) {
     if (el === cur) continue;
     const r = el.getBoundingClientRect();
+    if (!(r.width > 0 && r.height > 0)) continue;
     const c = center(r);
     const along = (horiz ? c.x - cc.x : c.y - cc.y) * sign;
     if (along <= 0) continue; // not in that direction
@@ -102,9 +104,9 @@ export function moveFocus(dir) {
     if (overlap) pass1.push(cand);
     else pass2.push(cand);
   }
-  const pool = pass1.length ? pass1 : pass2;
-  let best = null;
-  for (const cand of pool) if (!best || cand.score < best.score) best = cand;
+  // the best one you can see; the others needn't be looked at
+  const pick = (pool) => { const c = pool.sort((a, b) => a.score - b.score).find((x) => isVisible(x.el)); return c || null; };
+  const best = pick(pass1) || pick(pass2);
   if (!best) return false;
   focusEl(best.el);
   return document.activeElement === best.el;

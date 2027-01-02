@@ -88,6 +88,12 @@ export function restoreTvMute() {
   return true;
 }
 
+// Reading any property of an <object> (el.style, el.hidden) lays the whole page out on the spot, in
+// case a plugin has it: its style is fetched once, and the rest done past the element's own properties.
+const avStyles = new WeakMap();
+function avStyle(el) { let s = avStyles.get(el); if (!s) { s = el.style; avStyles.set(el, s); } return s; }
+const avHidden = (el) => Element.prototype.hasAttribute.call(el, 'hidden');
+
 /**
  * @param o.box       the logo / preview box (its rect is where the video goes)
  * @param o.logo      the artwork layer over the video (fades out once it plays)
@@ -105,6 +111,7 @@ export function createPreview(o) {
   const muted = () => (o.muted ? o.muted() : store.previewMode() === 1);
   const realVideo = () => (o.realVideo !== undefined ? o.realVideo : !!globalThis.webapis?.avplay);
   const avEl = () => document.getElementById('av');
+  const avHide = (el, on) => { if (on !== avHidden(el)) Element.prototype.toggleAttribute.call(el, 'hidden', on); };
 
   // The <object id="av"> is itself a see-through window onto the video plane, through everything
   // painted under it (the page background too): it must cover only the preview's box, or the whole
@@ -112,9 +119,9 @@ export function createPreview(o) {
   function placeAv(r) {
     const el = avEl();
     if (!el) return;
-    if (!r) { el.style.left = ''; el.style.top = ''; el.style.width = ''; el.style.height = ''; return; }
-    el.style.left = `${Math.round(r.left)}px`; el.style.top = `${Math.round(r.top)}px`;
-    el.style.width = `${Math.round(r.width)}px`; el.style.height = `${Math.round(r.height)}px`;
+    const s = avStyle(el); const px = (v) => `${Math.round(v)}px`;
+    s.left = r ? px(r.left) : ''; s.top = r ? px(r.top) : '';
+    s.width = r ? px(r.width) : ''; s.height = r ? px(r.height) : '';
   }
   /** Video and hole onto the box where it is now (it may have scrolled since the preview started). */
   function place() {
@@ -136,6 +143,11 @@ export function createPreview(o) {
   function punch(on) {
     const html = document.documentElement;
     const els = o.holes ? o.holes() : [];
+    const seen = o.box.el || o.box; // the box itself is see-through meanwhile
+    if (seen && seen.classList) seen.classList.toggle('pv-through', on);
+    // See-through from the first preview on (#backdrop covers it all but the hole): changing <html>'s own
+    // background has every element on the page styled again, which mustn't be at every press.
+    if (on) { html.style.background = 'transparent'; document.body.style.background = 'transparent'; }
     if (!on) {
       html.classList.remove('preview-on');
       for (const el of els) {
@@ -186,7 +198,7 @@ export function createPreview(o) {
       try { av.close(); } catch { /* already closed */ }
     }
     const el = avEl();
-    if (el) { el.hidden = true; placeAv(null); }
+    if (el) { avHide(el, true); placeAv(null); }
   }
   function closeLater() {
     if (opened && !muted()) { try { getAvplay().pause(); } catch { /* not playing yet */ } } // no sound from a preview you've left
@@ -205,7 +217,7 @@ export function createPreview(o) {
     try { av.stop(); } catch { /* already idle */ }
     try { av.close(); } catch { /* already closed */ }
     const el = avEl();
-    if (el) { el.hidden = true; placeAv(null); }
+    if (el) { avHide(el, true); placeAv(null); }
   }
 
   const api$ = {
@@ -231,7 +243,7 @@ export function createPreview(o) {
         const el = avEl();
         const r = o.box.getBoundingClientRect();
         placeAv(r);
-        if (el && realVideo()) el.hidden = false; // a desktop browser would draw a plugin placeholder
+        if (el && realVideo()) avHide(el, false); // a desktop browser would draw a plugin placeholder
         const ended = (why) => {
           if (my !== seq) return;
           if (why) problem(why);

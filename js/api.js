@@ -2,6 +2,7 @@
 import * as store from './store.js';
 import { LIVE, MOVIE, SERIES, EPISODE, CATEGORY } from './item.js';
 import { normalize } from './url.js';
+import { work } from './quiet.js';
 
 export { normalize } from './url.js';
 
@@ -109,8 +110,9 @@ async function getObject(url) {
  * Incrementally parses a top-level JSON array of objects from the response body, calling
  * onObject(parsed) for each one so the full (possibly huge) array text is never held at once.
  * Anything that is not an array (e.g. an error object) yields nothing.
+ * @param quiet  nobody's waiting for it: read only while the remote is still
  */
-async function readArray(url, onObject) {
+async function readArray(url, onObject, quiet = false) {
   const r = await get(url);
   const { res, w } = r;
   if (!res.body || !res.body.getReader) {
@@ -130,25 +132,25 @@ async function readArray(url, onObject) {
   const feed = (chunk) => {
     let start = 0; // where the pending slice of `chunk` begins (when depth > 0)
     for (let i = 0; i < chunk.length; i++) {
-      const c = chunk[i];
+      const c = chunk.charCodeAt(i); // (numbers, not letters: this looks at every character of the library)
       if (!started) {
-        if (c === '[') started = true;
-        else if (!/[\s\uFEFF]/.test(c)) return false; // not an array (BOM/whitespace tolerated)
+        if (c === OPEN) started = true;
+        else if (!/[\s\uFEFF]/.test(chunk[i])) return false; // not an array (BOM/whitespace tolerated)
         start = i + 1;
         continue;
       }
       if (depth === 0) {
-        if (c === '{') { depth = 1; start = i; }
-        else if (c === ']') return false;
+        if (c === BRACE) { depth = 1; start = i; }
+        else if (c === CLOSE) return false;
         continue;
       }
       if (inStr) {
         if (esc) esc = false;
-        else if (c === '\\') esc = true;
-        else if (c === '"') inStr = false;
-      } else if (c === '"') inStr = true;
-      else if (c === '{' || c === '[') depth++;
-      else if (c === '}' || c === ']') {
+        else if (c === SLASH) esc = true;
+        else if (c === QUOTE) inStr = false;
+      } else if (c === QUOTE) inStr = true;
+      else if (c === BRACE || c === OPEN) depth++;
+      else if (c === BRACE_END || c === CLOSE) {
         depth--;
         if (depth === 0) {
           const text = buf + chunk.slice(start, i + 1);
@@ -160,15 +162,24 @@ async function readArray(url, onObject) {
     if (depth > 0) buf += chunk.slice(start);
     return true;
   };
+  const turns = work({ hurry: !quiet });
   try {
     for (;;) {
       w.arm(READ_TIMEOUT_MS); // idle timeout: restarted by every piece that arrives
       const { done, value } = await w.race(reader.read());
       if (done) break;
-      if (!feed(dec.decode(value, { stream: true }))) { reader.cancel().catch(() => {}); return; }
+      w.done(); // (not while we're the ones taking our time)
+      const text = dec.decode(value, { stream: true });
+      for (let i = 0; i < text.length; i += PIECE) {
+        if (turns.over()) await turns.next();
+        if (!feed(text.slice(i, i + PIECE))) { reader.cancel().catch(() => {}); return; }
+      }
     }
   } finally { w.done(); }
 }
+
+const [OPEN, CLOSE, BRACE, BRACE_END, QUOTE, SLASH] = [...'[]{}"\\'].map((c) => c.charCodeAt(0));
+const PIECE = 8192;
 
 // ---------------------------------------------------------------- account
 
@@ -259,8 +270,8 @@ export async function categories(type) {
 const PROGRESS = {};
 export const progress = (type) => PROGRESS[type] || 0;
 
-/** @param categoryId omit/null for every item of that type. */
-export async function streams(type, categoryId = null) {
+/** @param categoryId omit/null for every item of that type.  @param quiet  see readArray */
+export async function streams(type, categoryId = null, quiet = false) {
   const whole = categoryId === null || categoryId === undefined;
   const extra = whole ? null : `&category_id=${enc(categoryId)}`;
   const out = [];
@@ -288,7 +299,7 @@ export async function streams(type, categoryId = null) {
     if (o.category_id !== undefined && o.category_id !== null) item.categoryId = str(o.category_id);
     item.added = num(type === SERIES ? o.last_modified : o.added);
     out.push(item);
-  });
+  }, quiet);
   return out;
 }
 

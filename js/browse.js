@@ -154,7 +154,7 @@ export const tourKey = (type) => (type === LIVE ? 'live' : 'vod');
 export async function search(type, q) {
   if (!match.query(q).usable) return [];
   const all = await filters.searchItems(type, await repo.streams(type, null));
-  return match.rank(all, q, SEARCH_MAX);
+  return match.rankAsync(all, q, SEARCH_MAX);
 }
 
 /** What "All" or a provider category holds. */
@@ -178,8 +178,6 @@ export async function warm(section) {
   try {
     const list = buildCategoryList(type, await visibleCategories(type)); const c = list[startIndex(type, list)];
     const items = !c ? [] : isSpecial(c.id) ? specialList(c.id, type) : await categoryItems(type, c.id);
-    for (const it of items.slice(0, 10)) {
-      if (it.icon && !pictures.down(it.icon)) { const img = new Image(); img.decoding = 'async'; img.src = pictures.sized(it.icon); }
-    }
+    for (const it of items.slice(0, 10)) pictures.prefetch(it.icon);
   } catch { /* the page itself says what's wrong */ }
 }

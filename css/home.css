@@ -1,30 +1,59 @@
 /* Home (HomeActivity + Cards.shelf): the top bar and the shelves are one sheet (.home-track) that
    slides up and down behind the screen's edges, and each shelf's cards are a strip that slides
-   sideways (js/ui/mover.js). Both are layers of their own, moved by the graphics chip: nothing is
-   laid out or repainted while they move. Bottom padding 48u. */
+   sideways (js/ui/mover.js). The sheet and the strips are layers of their own, moved by the graphics chip:
+   nothing is laid out or repainted while they move. Bottom padding 48u. */
 .section-screen.section-home { display: block; overflow: hidden; position: relative; contain: strict; }
 .home-track { position: relative; will-change: transform; }
 .home-track > .section-page { flex: none; min-height: 0; }
 .home { padding-bottom: calc(48 * var(--u)); }
 .home-row { position: relative; contain: layout paint style; }
 .strip-view { position: relative; overflow: hidden; }
-.home .strip {
-  position: relative; display: flex; align-items: flex-start;
-  width: max-content; min-width: 100%;
-  gap: calc(32 * var(--u));
-  padding: calc(22 * var(--u)) calc(64 * var(--u));
-  will-change: transform;
-}
+/* The cards on screen and the next few, each put in its place by js/ui/strip.js; the row is as
+   high as its cards (picture, title, and a line under it if any card has one) without asking them. */
+.home .strip { --line: 0; position: relative; width: 100%; height: calc((74.4 + var(--art) + var(--line)) * var(--u)); will-change: transform; }
+.home .strip.poster { --art: 294; }
+.home .strip.channel { --art: 124; }
+.home .strip.landscape { --art: 169; }
+.home .strip.lines { --line: 20.1; }
+.home .card { position: absolute; left: 0; top: calc(22 * var(--u)); transition: none; }
 .home-empty { margin: 0; padding-top: calc(80 * var(--u)); font-size: calc(18 * var(--u)); color: var(--text2); text-align: center; white-space: pre-line; line-height: var(--lh); }
 .home-empty[hidden] { display: none; }
 
-/* Home, Netflix-size posters; the one you're on widens to 16:9 (294u × 16/9) */
-.home .card.poster .art { width: calc(196 * var(--u)); height: calc(294 * var(--u)); }
-.home .card.poster .title, .home .card.poster .sub { width: calc(196 * var(--u)); }
-.home .card.poster.peek .art, .home .card.poster.peek .title, .home .card.poster.peek .sub { width: calc(var(--peek-w) * var(--u)); }
+/* Home, Netflix-size posters; the one you're on widens to 16:9 (294u x 16/9). It's laid out wide at
+   once, and js/ui/mover.js uncovers it (.frame) as the cards beside it glide out of its way. Going back
+   (.peek-out) it keeps its wide picture, out of the row's way, until it has been covered up again. */
+:root { --peek-w: 523; }
+.home .card.poster, .home .card.poster .frame, .home .card.poster .art { width: calc(196 * var(--u)); }
+.home .card.poster .frame { display: block; position: relative; }
+.home .card.poster .art { height: calc(294 * var(--u)); }
+.home .card.poster.peek, .home .card.poster.peek .frame, .home .card.poster.peek .art,
+.home .card.poster.peek-out .frame, .home .card.poster.peek-out .art { width: calc(var(--peek-w) * var(--u)); }
+.home .card.poster.peek .frame, .home .card.poster.peek-out .frame { overflow: hidden; border-radius: var(--r-card); }
+.home .card.poster .title, .home .card.poster .sub { width: 0; min-width: 100%; }
+/* widened: the poster fills the whole card (cropped), so there's a picture in all of it from the first
+   moment; the wide one fades in over it. It's the plain card's picture scaled up from its left edge, as
+   it grows with the card; if it's still all there is once the card has opened, it's drawn that big (.crisp). */
+.home .card.poster.peek .art > img:first-child, .home .card.poster.peek-out .art > img:first-child {
+  width: calc(196 * var(--u)); transform: scale(calc(var(--peek-w) / 196)); transform-origin: 0 50%;
+}
+.home .card.poster.peek .art.crisp > img:first-child {
+  position: absolute; left: 0; width: 100%; height: calc(var(--peek-w) * 1.5 * var(--u)); top: calc((294 - var(--peek-w) * 1.5) / 2 * var(--u)); transform: none;
+}
+/* What moves or fades in a widened card stays a layer for as long as it's wide, so its parts are drawn
+   once each, and nothing is drawn again when the move is over. (.frame does the clipping for .art.) */
+.home .card.poster.peek .frame, .home .card.poster.peek .art, .home .card.poster.peek .art > img:first-child, .home .card.peek .watched-badge,
+.home .card.poster.peek-out .frame, .home .card.poster.peek-out .art, .home .card.poster.peek-out .art > img:first-child, .home .card.peek-out .watched-badge { will-change: transform; }
+.home .card.poster.peek .art, .home .card.poster.peek-out .art { overflow: visible; }
+.home .card .peek-back, .home .card .peek-logo { will-change: opacity; }
+/* the outline's right-hand side, which goes along as the card grows (the rest of it is .art's own) */
+.home .card .art .edge {
+  position: absolute; z-index: 1; top: 0; bottom: 0; right: 0; width: calc(20 * var(--u)); opacity: 0; will-change: transform; pointer-events: none;
+  border: var(--ring-w) solid var(--ring); border-left: 0; border-radius: 0 var(--r-card) var(--r-card) 0;
+}
+.home .card:focus .art .edge, .home .card.keep-focus .art .edge { opacity: 1; }
 
 /* what the card you're on is: "Series · Thriller · 2026 · 2 Seasons (15)" and the summary */
-.row-info { padding: 0 calc(64 * var(--u)) calc(10 * var(--u)); animation: ri-in 220ms ease; }
+.row-info { padding: 0 calc(64 * var(--u)) calc(10 * var(--u)); animation: ri-in 220ms ease; will-change: opacity; }
 .row-info[hidden] { display: none; }
 @keyframes ri-in { from { opacity: 0; } to { opacity: 1; } }
 .ri-meta { display: flex; align-items: center; gap: calc(12 * var(--u)); font-size: calc(17 * var(--u)); font-weight: 600; color: var(--text); white-space: pre; }
@@ -44,18 +73,6 @@
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 
-/* The card you're on is laid out wide straight away; js/ui/mover.js then slides the cards
-   beside it off it and into place, so nothing is laid out while it moves. */
-:root { --peek-w: 523; }
-.home .card.poster .art, .home .card.poster.peek .art { transition: none; }
-.home .card.poster .title, .home .card.poster .sub,
-.home .card.poster.peek .title, .home .card.poster.peek .sub { width: 0; min-width: 100%; transition: none; }
-.home .card.poster .art > img:first-child { width: calc(196 * var(--u)); }
-.home .card.poster.peek-plain .art > img:first-child { width: 100%; }
-.home .card.poster .art .peek-back { width: calc(var(--peek-w) * var(--u)); right: auto; }
-.home .card.poster.peek .art, .home .card.poster:focus .art { box-shadow: none; }
-/* the poster you're on widens instead of growing: no scale */
-.home .card.poster:focus, .home .card.poster.keep-focus { transform: none; }
 /* a big soft shadow redrawn on every frame is what stutters: it's simply there, or not */
 .home .card .art { transition: none; }
 .row-info.room { visibility: hidden; min-height: calc(92 * var(--u)); }

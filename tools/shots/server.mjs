@@ -19,6 +19,19 @@ const MIME = {
   '.json': 'application/json', '.xml': 'application/xml',
 };
 
+// BIG=1: a library the size a real provider's is, made of the same titles over and over under new names and ids.
+const BIG = !!process.env.BIG;
+const grow = (list, total, id) => {
+  if (!BIG) return list;
+  const out = list.slice();
+  for (let i = list.length; i < total; i++) {
+    const s = list[i % list.length]; const n = Math.floor(i / list.length);
+    out.push({ ...s, [id]: 2000000 + i, num: i + 1, name: `${s.name} ${n}`, added: String(1700000000 - i * 60) });
+  }
+  return out;
+};
+const big = { live: grow(fx.live, 15000, 'stream_id'), movies: grow(fx.movies, 40000, 'stream_id'), series: grow(fx.series, 10000, 'series_id') };
+
 function api(q, origin) {
   if (q.get('username') !== USER || q.get('password') !== PASS) return { user_info: { auth: 0 } };
   const cat = q.get('category_id');
@@ -33,9 +46,9 @@ function api(q, origin) {
     case 'get_live_categories': return fx.liveCats;
     case 'get_vod_categories': return fx.vodCats;
     case 'get_series_categories': return fx.seriesCats;
-    case 'get_live_streams': return inCat(fx.live);
-    case 'get_vod_streams': return inCat(fx.movies);
-    case 'get_series': return inCat(fx.series);
+    case 'get_live_streams': return inCat(big.live);
+    case 'get_vod_streams': return inCat(big.movies);
+    case 'get_series': return inCat(big.series);
     case 'get_series_info': return fx.seriesInfo(Number(q.get('series_id')));
     case 'get_vod_info': return fx.vodInfo(Number(q.get('vod_id')));
     case 'get_short_epg': return fx.shortEpg(Number(q.get('stream_id')), Number(q.get('limit')) || 4);

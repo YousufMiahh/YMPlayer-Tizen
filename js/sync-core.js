@@ -35,6 +35,11 @@
 // picon dur season tmdb.
 
 import { sha256, pbkdf2, gcm } from './lib/noble.js';
+import { straight, run, work } from './quiet.js';
+
+// The loops over a whole document (thousands of entries) are generators ("…Steps") that stop every so
+// often: sync.js runs them in slices, and the plain function of the same name in one go.
+const EVERY = 64;
 
 export const VERSION = 1;
 export const MAPS = ['pos', 'up', 'watched', 'fav', 'favcat', 'hidecat', 'showcat', 'hidetag', 'recblock',
@@ -76,11 +81,27 @@ export function hex(bytes) {
   return s;
 }
 
+const materialOf = (server, user, pass) => `ymplayer-sync-v1\n${normServer(server)}\n${String(user || '').trim()}\n${String(pass || '').trim()}`;
+
 /** {id, key} for a login. Slow on purpose (about a second on a TV): callers keep the result. */
 export function deriveKeys(server, user, pass) {
-  const material = `ymplayer-sync-v1\n${normServer(server)}\n${String(user || '').trim()}\n${String(pass || '').trim()}`;
-  const dk = pbkdf2(sha256, enc.encode(material), enc.encode('ymplayer-sync-v1'), { c: ROUNDS, dkLen: 64 });
+  const dk = pbkdf2(sha256, enc.encode(materialOf(server, user, pass)), enc.encode('ymplayer-sync-v1'), { c: ROUNDS, dkLen: 64 });
   return { id: hex(dk.subarray(0, 32)), key: dk.slice(32, 64) };
+}
+
+const subtle = () => { const c = globalThis.crypto; return (c && c.subtle) || null; };
+
+/** deriveKeys by the browser itself, off the main thread; the same answer. */
+export async function deriveKeysAsync(server, user, pass) {
+  const s = subtle();
+  if (s) {
+    try {
+      const k = await s.importKey('raw', enc.encode(materialOf(server, user, pass)), 'PBKDF2', false, ['deriveBits']);
+      const dk = new Uint8Array(await s.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode('ymplayer-sync-v1'), iterations: ROUNDS }, k, 512));
+      return { id: hex(dk.subarray(0, 32)), key: dk.slice(32, 64) };
+    } catch { /* not on this TV: our own */ }
+  }
+  return deriveKeys(server, user, pass);
 }
 
 // ================================================================ encryption
@@ -119,6 +140,55 @@ export function decrypt(key, blob) {
   return JSON.parse(dec.decode(plain));
 }
 
+function* b64Steps(bytes) {
+  const out = [];
+  for (let i = 0; i < bytes.length; i += 0x3000) { out.push(btoa(String.fromCharCode.apply(null, bytes.subarray(i, i + 0x3000)))); yield; } // (pieces of a multiple of 3 join up)
+  return out.join('');
+}
+
+function* unb64Steps(s) {
+  const bin = atob(s); yield;
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); if (!((i + 1) & 0x3fff)) yield; }
+  return out;
+}
+
+/** encrypt() for a document already written out as text: in slices, the sums done off the main thread. */
+export async function encryptText(key, text, w = work(), nonce = randomNonce()) {
+  const s = subtle(); const plain = enc.encode(text); let ct = null;
+  if (s) { try { ct = new Uint8Array(await s.encrypt({ name: 'AES-GCM', iv: nonce }, await s.importKey('raw', key, 'AES-GCM', false, ['encrypt']), plain)); } catch { ct = null; } }
+  if (!ct) ct = gcm(key, nonce).encrypt(plain);
+  const out = new Uint8Array(12 + ct.length);
+  out.set(nonce, 0); out.set(ct, 12);
+  return run(b64Steps(out), w);
+}
+
+/** decrypt(), the same way. */
+export async function decryptAsync(key, blob, w = work()) {
+  const all = await run(unb64Steps(blob), w);
+  const s = subtle(); let plain = null;
+  if (s) { try { plain = new Uint8Array(await s.decrypt({ name: 'AES-GCM', iv: all.subarray(0, 12) }, await s.importKey('raw', key, 'AES-GCM', false, ['decrypt']), all.subarray(12))); } catch { plain = null; } }
+  if (!plain) plain = gcm(key, all.subarray(0, 12)).decrypt(all.subarray(12)); // (our own has the last word on whether it opens)
+  return JSON.parse(dec.decode(plain));
+}
+
+/** JSON.stringify(doc), a piece at a time. */
+export function* textSteps(doc) {
+  const maps = []; let n = 0;
+  for (const m of Object.keys(doc)) {
+    const v = doc[m];
+    if (!v || typeof v !== 'object' || Array.isArray(v)) { const t = JSON.stringify(v); if (t !== undefined) maps.push(`${JSON.stringify(m)}:${t}`); continue; }
+    const parts = [];
+    for (const k of Object.keys(v)) {
+      const t = JSON.stringify(v[k]);
+      if (t !== undefined) parts.push(`${JSON.stringify(k)}:${t}`);
+      if (++n % EVERY === 0) yield;
+    }
+    maps.push(`${JSON.stringify(m)}:{${parts.join(',')}}`);
+  }
+  return `{${maps.join(',')}}`;
+}
+
 // ================================================================ the document
 
 export function emptyDoc() {
@@ -128,12 +198,15 @@ export function emptyDoc() {
 }
 
 /** A document read from anywhere, with every map present. */
-export function normDoc(d) {
-  const out = emptyDoc();
+export const normDoc = (d) => straight(normSteps(d));
+function* normSteps(d) {
+  const out = emptyDoc(); let n = 0;
   if (!d || typeof d !== 'object') return out;
   for (const m of [...MAPS, 'hist']) {
     const src = d[m];
-    if (src && typeof src === 'object') for (const k of Object.keys(src)) if (src[k] && typeof src[k] === 'object') out[m][k] = src[k];
+    if (src && typeof src === 'object') {
+      for (const k of Object.keys(src)) { if (src[k] && typeof src[k] === 'object') out[m][k] = src[k]; if (++n % EVERY === 0) yield; }
+    }
   }
   if (d.histclear) {
     out.histclear.live = Number(d.histclear.live) || 0;
@@ -151,9 +224,11 @@ const strip = (e) => { const o = { ...e }; delete o.t; delete o.x; return o; };
  * state: the maps (without times) this app keeps, plus hist {key: {o: 0 newest, i}}.
  * maps: the maps this app has; the others are passed through untouched.
  */
-export function stamp(state, shadowIn, now, maps = MAPS) {
-  const shadow = normDoc(shadowIn);
-  const out = normDoc(shadow);
+export const stamp = (state, shadowIn, now, maps = MAPS) => straight(stampSteps(state, shadowIn, now, maps));
+export function* stampSteps(state, shadowIn, now, maps = MAPS) {
+  const shadow = yield* normSteps(shadowIn);
+  const out = yield* normSteps(shadow);
+  let steps = 0;
   for (const m of maps) {
     const cur = (state && state[m]) || {};
     const old = shadow[m];
@@ -161,6 +236,7 @@ export function stamp(state, shadowIn, now, maps = MAPS) {
     let next = 0;
     const order = Object.keys(cur).sort((a, b) => (cur[a].o ?? 0) - (cur[b].o ?? 0));
     for (const k of order) {
+      if (++steps % EVERY === 0) yield;
       const e = cur[k];
       const s = old[k];
       const same = s && !s.x && (SAME[m] ? SAME[m](s, e) : true);
@@ -170,6 +246,7 @@ export function stamp(state, shadowIn, now, maps = MAPS) {
       res[k] = n;
     }
     for (const k of Object.keys(old)) {
+      if (++steps % EVERY === 0) yield;
       if (k in res) continue;
       res[k] = old[k].x || KEEP_MISSING.has(m) ? old[k] : { x: 1, t: now };
     }
@@ -216,14 +293,17 @@ function newer(a, b) {
  * The two documents combined: the newest entry per key. dirty = the result differs from
  * `remote` (so it needs saving online).
  */
-export function merge(localIn, remoteIn, now) {
-  const local = normDoc(localIn);
-  const remote = normDoc(remoteIn);
+export const merge = (localIn, remoteIn, now) => straight(mergeSteps(localIn, remoteIn, now));
+export function* mergeSteps(localIn, remoteIn, now) {
+  const local = yield* normSteps(localIn);
+  const remote = yield* normSteps(remoteIn);
+  let steps = 0;
   const out = emptyDoc();
   let dirty = false;
   for (const m of [...MAPS, 'hist']) {
     const a = local[m], b = remote[m], r = {};
     for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      if (++steps % EVERY === 0) yield;
       const ea = a[k], eb = b[k];
       if (!eb) { r[k] = ea; dirty = true; continue; }
       if (!ea) { r[k] = eb; continue; }
@@ -238,6 +318,7 @@ export function merge(localIn, remoteIn, now) {
   // tidy: old removals, cleared or surplus history
   for (const m of MAPS) {
     for (const k of Object.keys(out[m])) {
+      if (++steps % EVERY === 0) yield;
       const e = out[m][k];
       if (e.x && e.t < now - TOMBSTONE_MS) { delete out[m][k]; if (remote[m][k]) dirty = true; }
     }
@@ -258,17 +339,20 @@ export function merge(localIn, remoteIn, now) {
 }
 
 /** What the device should hold for a document: the maps without times (fav / queue o = 0, 1, 2…). */
-export function toState(docIn) {
-  const doc = normDoc(docIn);
+export const toState = (docIn) => straight(toStateSteps(docIn));
+export function* toStateSteps(docIn) {
+  const doc = yield* normSteps(docIn);
   const st = { hist: {} };
   for (const m of MAPS) {
     const r = {};
     const keys = Object.keys(doc[m]).filter((k) => !doc[m][k].x);
     if (m === 'fav' || m === 'queue') keys.sort((a, b) => (doc[m][a].o ?? 0) - (doc[m][b].o ?? 0));
-    keys.forEach((k, idx) => {
+    for (let idx = 0; idx < keys.length; idx++) {
+      const k = keys[idx];
       r[k] = strip(doc[m][k]);
       if (m === 'fav' || m === 'queue') r[k].o = idx;
-    });
+      if (idx % EVERY === 0) yield;
+    }
     st[m] = r;
   }
   for (const kind of ['live', 'vod']) {
@@ -280,14 +364,37 @@ export function toState(docIn) {
 }
 
 /** True when two states hold the same thing for map m (order counts for fav / queue / hist). */
-export function sameMap(m, a = {}, b = {}) {
+export const sameMap = (m, a = {}, b = {}) => straight(sameSteps(m, a, b));
+export function* sameSteps(m, a = {}, b = {}) {
+  let steps = 0;
   const ka = Object.keys(a), kb = Object.keys(b);
   if (ka.length !== kb.length) return false;
   for (const k of ka) {
+    if (++steps % EVERY === 0) yield;
     if (!(k in b)) return false;
     if (SAME[m] && !SAME[m](a[k], b[k])) return false;
     if ((m === 'fav' || m === 'queue' || m === 'hist') && (a[k].o ?? 0) !== (b[k].o ?? 0)) return false;
     if (m === 'pos' && (a[k].d ?? 0) !== (b[k].d ?? 0)) return false;
   }
   return true;
+}
+
+/** True when stamping changed nothing: every entry of `local` is the very one the last synced document has. */
+export function* untouchedSteps(local, shadow) {
+  let steps = 0;
+  if (!shadow || !shadow.histclear || !shadow.hist) return false;
+  if (local.histclear.live !== shadow.histclear.live || local.histclear.vod !== shadow.histclear.vod) return false;
+  for (const m of [...MAPS, 'hist']) {
+    const b = shadow[m] || {}; const ka = Object.keys(local[m]);
+    if (ka.length !== Object.keys(b).length) return false;
+    for (const k of ka) { if (local[m][k] !== b[k]) return false; if (++steps % EVERY === 0) yield; }
+  }
+  return true;
+}
+
+/** Until when merging this document again would tidy nothing away (its oldest removal's time is up then). */
+export function* keepsSteps(doc) {
+  let t = Infinity; let steps = 0;
+  for (const m of [...MAPS, 'hist']) for (const k of Object.keys(doc[m])) { const e = doc[m][k]; if (e.x && !(e.t >= t)) t = Number(e.t) || 0; if (++steps % EVERY === 0) yield; }
+  return t + TOMBSTONE_MS;
 }

@@ -38,7 +38,24 @@ export async function getJson(url, ms = TIMEOUT_MS) {
   }
 }
 
-const get = (path) => getJson(`${BASE}${path}${path.includes('?') ? '&' : '?'}api_key=${KEY}&language=en-GB`);
+// Look-ups made ahead of time (the cards next to the one you're on) go a couple at a time, the last asked
+// for first; what's wanted now never waits behind them. A job is one look-up: { ahead } until it's wanted.
+export const AHEAD_AT_ONCE = 2;
+const WANTED = { ahead: false };
+let out = 0; const queue = [];
+function letIn() { while (out < AHEAD_AT_ONCE && queue.length) { out++; queue.pop().go(true); } }
+/** Someone's on that card now: whatever it was waiting for starts at once. */
+function promote(job) {
+  job.ahead = false;
+  for (let i = queue.length - 1; i >= 0; i--) if (queue[i].job === job) queue.splice(i, 1)[0].go(false);
+}
+async function lane(job, ask) {
+  if (!job.ahead) return ask();
+  const counted = await new Promise((go) => { queue.push({ job, go }); letIn(); });
+  try { return await ask(); } finally { if (counted) { out--; letIn(); } }
+}
+
+const get = (path, job = WANTED) => lane(job, () => getJson(`${BASE}${path}${path.includes('?') ? '&' : '?'}api_key=${KEY}&language=en-GB`));
 
 const IMDB = new Map();
 /** A series' IMDb id ("tt0903747") from its TMDB id, for the skip-intro databases that use it; null if none. */
@@ -86,7 +103,7 @@ const ls = () => globalThis.localStorage;
  * TMDB id for a film or series. Uses the provider's id when it gives one; otherwise looks the
  * name up (remembered, so each title is only searched once). Null if it can't be found.
  */
-export async function findId(kind, name, known) {
+export async function findId(kind, name, known, job = WANTED) {
   if (known != null && /^\d+$/.test(String(known)) && String(known) !== '0') return String(known);
   const cn = cleanName(name);
   if (cn[0] === '') return null;
@@ -99,7 +116,7 @@ export async function findId(kind, name, known) {
     const search = async (q, year) => {
       let path = `/search/${kind}?query=${encodeURIComponent(q)}`;
       if (year) path += `${kind === TV ? '&first_air_date_year=' : '&year='}${year}`;
-      const r = (await get(path)).results;
+      const r = (await get(path, job)).results;
       return Array.isArray(r) ? r : [];
     };
     let r = await search(cn[0], cn[1]);
@@ -109,7 +126,7 @@ export async function findId(kind, name, known) {
     if (!r.length && bare && bare !== cn[0]) r = await search(bare, cn[1]);
     if (r.length && r[0] && r[0].id != null) id = String(r[0].id);
   } catch {
-    state.failed = true;
+    if (!job.ahead) state.failed = true;
     return null; // offline: try again next time
   }
   try { ls().setItem(ck, id === null ? `-${Date.now()}` : id); } catch { /* storage full: look it up again next time */ }
@@ -192,7 +209,7 @@ const DETAILS = new Map();
  * What Home shows under a card you're on, Netflix-style: {genres, year, seasons, runtime, cert,
  * overview, logo, backdrop}. One request (with the pictures and the UK age rating), remembered.
  */
-export async function details(kind, id) {
+export async function details(kind, id, job = WANTED) {
   if (id == null || id === '') return null;
   const ck = `${CACHE_PREFIX}details:${kind}:${id}`;
   if (DETAILS.has(ck)) return DETAILS.get(ck);
@@ -202,7 +219,7 @@ export async function details(kind, id) {
     const tv = kind === TV;
     let r;
     try {
-      r = await get(`/${kind}/${encodeURIComponent(id)}?append_to_response=images,${tv ? 'content_ratings' : 'release_dates'}&include_image_language=en,null`);
+      r = await get(`/${kind}/${encodeURIComponent(id)}?append_to_response=images,${tv ? 'content_ratings' : 'release_dates'}&include_image_language=en,null`, job);
     } catch { return null; } // offline: try again next time
     o = {
       genres: (r.genres || []).map((g) => g && g.name).filter(Boolean),
@@ -230,19 +247,37 @@ export async function details(kind, id) {
  * The details for a card, from TMDB, or from the provider when TMDB doesn't know the title (or has
  * no summary for it). Always something: at the least "Film · 2022".
  */
-export async function about(it) {
+const ABOUT = new Map(); const asking = new Map(); // what's known, and what's being looked up, by card
+const cardKey = (it) => `${it.type === 'movie' ? 'm' : 's'}|${it.type === 'episode' ? it.parentId : it.id}|${(it.type === 'episode' && it.parentName) || it.name}|${it.tmdb || ''}`;
+
+/** The same, if it's already known: no waiting. Null otherwise. */
+export const aboutNow = (it) => ABOUT.get(cardKey(it)) || null;
+
+/** @param o.ahead  for a card you might go to next: waits its turn (see lane). Asking again without it puts it first. */
+export function about(it, o = {}) {
+  const k = cardKey(it);
+  if (ABOUT.has(k)) return Promise.resolve(ABOUT.get(k));
+  const now = asking.get(k);
+  if (now) { if (!o.ahead && now.job.ahead) promote(now.job); return now.p; }
+  const job = { ahead: !!o.ahead };
+  const p = lookUp(it, job, (d) => { ABOUT.set(k, d); return d; }).finally(() => { asking.delete(k); });
+  asking.set(k, { job, p });
+  return p;
+}
+
+async function lookUp(it, job, keep) {
   const film = it.type === 'movie'; const ep = it.type === 'episode';
   const kind = film ? MOVIE : TV; const name = ep && it.parentName ? it.parentName : it.name;
-  let d = await details(kind, await findId(kind, name, it.tmdb));
-  if (!d && it.tmdb) d = await details(kind, await findId(kind, name, null)); // the provider's id was wrong
-  if (d && d.overview) return d;
+  let d = await details(kind, await findId(kind, name, it.tmdb, job), job);
+  if (!d && it.tmdb) d = await details(kind, await findId(kind, name, null, job), job); // the provider's id was wrong
+  if (d && d.overview) return keep(d);
   const own = ep ? it.parentId : it.id; const ck = `own:${kind}:${own}`;
-  if (DETAILS.has(ck)) return DETAILS.get(ck);
+  if (DETAILS.has(ck)) return keep(DETAILS.get(ck));
   let info = null;
   try {
-    const r = await (film ? api.vodInfo(own) : api.seriesInfo(own));
+    const r = await lane(job, () => (film ? api.vodInfo(own) : api.seriesInfo(own)));
     info = r && r.info && typeof r.info === 'object' && !Array.isArray(r.info) ? r.info : null;
-    if (!d && info) d = await details(kind, text(info.tmdb_id) || text(info.tmdb));
+    if (!d && info) d = await details(kind, text(info.tmdb_id) || text(info.tmdb), job);
   } catch { /* the provider can't be reached: what the name says */ }
   const o = { genres: [], year: '', seasons: 0, overview: '', logo: null, backdrop: null, cert: '', runtime: '', ...(d || {}) };
   if (!o.year) o.year = cleanName(name)[1] || '';
@@ -254,7 +289,7 @@ export async function about(it) {
     if (!o.genres.length && genre) o.genres = [genre];
     const mins = Math.floor((Number(info.duration_secs) || 0) / 60);
     if (film && !o.runtime && mins > 0) o.runtime = mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`;
-    DETAILS.set(ck, o);
+    DETAILS.set(ck, o); keep(o);
   }
   return o;
 }
@@ -284,7 +319,7 @@ export function ukRating(r, tv) {
 }
 
 /** Tests. */
-export function _resetDetails() { DETAILS.clear(); }
+export function _resetDetails() { DETAILS.clear(); ABOUT.clear(); asking.clear(); }
 
 /** A backdrop without words first (the logo goes on top), then an English one; most liked. */
 export function pickBackdrop(list) {

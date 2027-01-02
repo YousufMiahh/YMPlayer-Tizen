@@ -1,7 +1,8 @@
 // What changed in this version: the What's New pop-up and the GitHub release notes.
 // Keep it to what fits the pop-up without scrolling: seven short lines.
 export const NOTES = `
-- Moving between Home, Live TV, Movies and the rest is smoother, without the flash.
-- Audio & Subtitles now says what quality you're watching in: 4K, 1080p and so on.
-- Tabs and categories open sooner, with their pictures already on the way.
+- The big cards on Home are filled from the first moment as they open: no more blank space.
+- Moving between cards, rows, lists and sections is smoother, and the lists glide.
+- Syncing and updating the library wait until you've stopped pressing buttons.
+- Signing out while a sync is running can no longer affect your favourites or history online.
 `;

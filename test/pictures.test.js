@@ -73,3 +73,27 @@ describe('loading', () => {
     expect(ok).not.toHaveBeenCalled(); expect(img.src).toBe('http://a/2.jpg');
   });
 });
+
+describe('a few at a time', () => {
+  const cellOf = (n) => { const c = document.createElement('div'); const im = document.createElement('img'); c.appendChild(im); document.body.appendChild(c); c._img = im; c._pic = (over) => pictures.load(im, `http://my.tv/${n}.jpg`, null, { over }); return c; };
+  const asked = (l) => l.filter((c) => c._img.hasAttribute('src')).length;
+  it('everything on the screen at once; the others take turns; what is gone gives up its place', async () => {
+    const seen = [1, 2, 3].map(cellOf); const rest = Array.from({ length: 20 }, (_, i) => cellOf(10 + i));
+    const feed = pictures.createFeed(); feed.want(seen, rest);
+    expect(asked(seen)).toBe(3); expect(asked(rest)).toBe(pictures.AT_ONCE - 3);
+    seen[0]._img.onload(); await step();
+    expect(asked(rest)).toBe(pictures.AT_ONCE - 2);
+    pictures.clear(rest[0]._img); await step();
+    expect(rest[0]._img.hasAttribute('src')).toBe(false);
+    expect(asked(rest)).toBe(pictures.AT_ONCE - 2); // the next took its place
+    await step(pictures.SLOT_MS); // a server that doesn't answer doesn't hold up the rest
+    expect(asked(rest)).toBeGreaterThan(pictures.AT_ONCE);
+    feed.stop();
+  });
+  it('nothing but what is on the screen while the page moves into place', async () => {
+    const seen = [cellOf(1)]; const rest = [cellOf(2)]; const feed = pictures.createFeed();
+    feed.calm(400); feed.want(seen, rest);
+    expect([asked(seen), asked(rest)]).toEqual([1, 0]);
+    await step(400); expect(asked(rest)).toBe(1);
+  });
+});

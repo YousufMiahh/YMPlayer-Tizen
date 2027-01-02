@@ -99,9 +99,9 @@ export function initials(name) {
 
 /**
  * Adapters.RowCell: [num] [logo] title/sub [trail]. Focus (hot) = white pill (or the glider behind
- * it), active = SURFACE_HI pill.
+ * it), active = SURFACE_HI pill. picture: false = the caller fetches the logo itself.
  */
-export function rowCell({ title, sub, num, logo, item = null, trail, active } = {}) {
+export function rowCell({ title, sub, num, logo, item = null, trail, active, picture = true } = {}) {
   const b = document.createElement('button');
   b.type = 'button';
   b.className = `row-cell${active ? ' active' : ''}`;
@@ -110,7 +110,7 @@ export function rowCell({ title, sub, num, logo, item = null, trail, active } = 
   }
   if (logo !== undefined) {
     const l = document.createElement('span'); l.className = 'rc-logo';
-    if (logo || item) { const img = document.createElement('img'); img.alt = ''; img.decoding = 'async'; l.appendChild(img); pictures.load(img, logo, item); }
+    if (logo || item) { const img = document.createElement('img'); img.alt = ''; img.decoding = 'async'; l.appendChild(img); if (picture) pictures.load(img, logo, item); }
     b.appendChild(l);
   }
   const col = document.createElement('span'); col.className = 'rc-col';
@@ -125,9 +125,9 @@ export function rowCell({ title, sub, num, logo, item = null, trail, active } = 
 /**
  * Cards.card(): rounded artwork (initials when there is none, except posters), a one-line title,
  * an optional one-line subtitle, and a progress bar along the bottom of the art when > 0.
- * Same markup and CSS (.card) as Home's shelves.
+ * Same markup and CSS (.card) as Home's shelves. wait: its picture is fetched when its turn comes (pictures.createFeed).
  */
-export function card({ shape = 'landscape', image = null, item = null, title = '', sub = '', progress = 0, watched = false, fresh = false } = {}) {
+export function card({ shape = 'landscape', image = null, item = null, title = '', sub = '', progress = 0, watched = false, fresh = false, wait = false } = {}) {
   const b = document.createElement('button');
   b.type = 'button';
   b.className = `card ${shape}`;
@@ -143,7 +143,8 @@ export function card({ shape = 'landscape', image = null, item = null, title = '
     const img = document.createElement('img');
     img.alt = ''; img.decoding = 'async';
     art.appendChild(img);
-    pictures.load(img, image, item, { wide: shape === 'landscape', ok: () => { if (ph) ph.remove(); } });
+    const go = (over) => pictures.load(img, image, item, { over, wide: shape === 'landscape', ok: () => { if (ph) ph.remove(); } });
+    if (wait) b._pic = go; else go();
   }
   if (ph) art.appendChild(ph);
   if (progress > 0) {

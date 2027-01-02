@@ -1,6 +1,8 @@
 // Text helpers from Item.java (squash / fold / compact / words) and the search ranking from
 // Match.java. Top 10 matching (js/top10.js) uses squash/compact; Search can use rank().
 
+import { breathe } from './quiet.js';
+
 const LETTER_OR_DIGIT = /[\p{L}\p{Nd}]/u;
 const MARK = /\p{Mn}/u;
 const SPLIT = /[^\p{L}\p{N}]+/u;
@@ -128,30 +130,35 @@ export function score(it, q) {
 }
 
 const byBest = (a, b) => (b.s - a.s) || (a.n - b.n) || (a.i - b.i);
-function consider(it, i, q, hits) {
-  const s = score(it, q);
-  if (s > 0) hits.push({ it, s, i, n: compact(it).length });
+/**
+ * The best `max` of everything offered, best first. Two letters can match half the library, and putting
+ * all that in order took longer than finding it: only what could still be shown is kept.
+ */
+function podium(max) {
+  let hits = []; let last = null; const most = Math.max(4 * max, 200);
+  const trim = () => { hits.sort(byBest); if (hits.length > max) hits = hits.slice(0, max); };
+  return {
+    offer(it, i, s) {
+      const h = { it, s, i, n: compact(it).length };
+      if (last && byBest(last, h) < 0) return;
+      hits.push(h);
+      if (hits.length >= most) { trim(); last = hits[max - 1] || last; }
+    },
+    get list() { trim(); return hits.map((h) => h.it); },
+  };
 }
 
 /** Match.rank: best score first, then shorter names, otherwise the provider's order. */
 export function rank(all, text, max) {
   const q = query(text);
   if (!q.usable || !all) return [];
-  const hits = [];
-  all.forEach((it, i) => consider(it, i, q, hits));
-  hits.sort(byBest);
-  return hits.slice(0, max).map((h) => h.it);
+  const best = podium(max);
+  all.forEach((it, i) => { const s = score(it, q); if (s > 0) best.offer(it, i, s); });
+  return best.list;
 }
 
-export const RANK_SLICE = 250;
-
-/** Lets the page go on for a moment. (A timer inside a timer waits at least 4 ms; a message doesn't.) */
-let port = null; const waiting = [];
-function breathe() {
-  if (typeof MessageChannel !== 'function') return new Promise((r) => { setTimeout(r, 0); });
-  if (!port) { const ch = new MessageChannel(); ch.port1.onmessage = () => { const r = waiting.shift(); if (r) r(); }; if (ch.port1.unref) ch.port1.unref(); port = ch.port2; }
-  return new Promise((r) => { waiting.push(r); port.postMessage(0); });
-}
+/** The remote gets a turn this often (ms) while a search goes through everything. */
+export const RANK_MS = 4;
 
 /** Whether everything `next` finds was also found by `before` ("doct" after "doc", "doctor s" after "doctor"). */
 export function narrows(before, next) {
@@ -163,7 +170,7 @@ export function narrows(before, next) {
 export async function warm(all, stop = () => false) {
   for (let i = 0; all && i < all.length;) {
     const t = Date.now();
-    while (i < all.length && Date.now() - t < 6) for (let n = 0; n < 100 && i < all.length; n++) compact(all[i++]);
+    while (i < all.length && Date.now() - t < 4) for (let n = 0; n < 50 && i < all.length; n++) compact(all[i++]);
     await new Promise((r) => { setTimeout(r, 8); });
     if (stop()) return;
   }
@@ -173,7 +180,7 @@ export async function warm(all, stop = () => false) {
  * rank() in slices, yielding between them (as top10.matchAsync does), so the first search over a
  * library of tens of thousands (every name is squashed and split on first use) never holds up
  * the remote. Same hits in the same order as rank().
- * @param o.slice     items per slice
+ * @param o.slice     items per slice (otherwise by the clock)
  * @param o.cancelled () => bool, checked between slices: a newer search has replaced this one
  * @param o.keep      an array to fill with everything that matched, in the list's own order: what
  *                    you type next can only be in there (see narrows)
@@ -182,19 +189,17 @@ export async function warm(all, stop = () => false) {
 export async function rankAsync(all, text, max, o = {}) {
   const q = query(text);
   if (!q.usable || !all) return [];
-  const slice = o.slice || RANK_SLICE;
-  const hits = [];
-  let since = Date.now();
+  const best = podium(max); const clock = () => (globalThis.performance || Date).now();
+  if (!o.slice && all.length > 2000) { await breathe(); if (o.cancelled && o.cancelled()) return null; } // (the three sections start together)
+  let since = clock();
   for (let i = 0; i < all.length; i++) {
-    consider(all[i], i, q, hits);
-    // a breather for the remote every so often: by the clock, as quick names shouldn't wait on it
-    if ((i + 1) % slice === 0 && i + 1 < all.length && (o.slice || Date.now() - since > 12)) {
+    const s = score(all[i], q);
+    if (s > 0) { best.offer(all[i], i, s); if (o.keep) o.keep.push(all[i]); }
+    if ((o.slice ? (i + 1) % o.slice === 0 : i % 32 === 0 && clock() - since > RANK_MS) && i + 1 < all.length) {
       await breathe();
       if (o.cancelled && o.cancelled()) return null;
-      since = Date.now();
+      since = clock();
     }
   }
-  if (o.keep) for (const h of hits) o.keep.push(h.it);
-  hits.sort(byBest);
-  return hits.slice(0, max).map((h) => h.it);
+  return best.list;
 }
