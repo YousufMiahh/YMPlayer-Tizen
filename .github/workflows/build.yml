@@ -67,8 +67,21 @@ jobs:
           # one: on a headless runner the bundled one's password is stored in a
           # keyring-backed .pwd file that doesn't exist, so packaging can't read it.
           # On a rooted TV (Vetro re-signs with your Samsung cert) this is equivalent.
-          tizen certificate -a YMPlayerCI -p "$PW" -c GB -n "YM Player CI" -f ymplayer-author -- "$CERT_DIR"
-          tizen certificate -a YMPlayerDist -p "$PW" -c GB -n "YM Player Dist" -f ymplayer-dist -- "$CERT_DIR"
+          # Made with openssl rather than `tizen certificate`, which fails ("Failed to create
+          # author certificate") since the SDK's developer CA was replaced (new one: 11 Dec 2026).
+          cert() { # file, name
+            openssl req -x509 -newkey rsa:2048 -sha256 -days 3650 -nodes -subj "/C=GB/CN=$2 CA" \
+              -keyout "$CERT_DIR/$1-ca.key" -out "$CERT_DIR/$1-ca.crt"
+            openssl req -newkey rsa:2048 -sha256 -nodes -subj "/C=GB/CN=$2" \
+              -keyout "$CERT_DIR/$1.key" -out "$CERT_DIR/$1.csr"
+            openssl x509 -req -sha256 -days 3650 -in "$CERT_DIR/$1.csr" -out "$CERT_DIR/$1.crt" \
+              -CA "$CERT_DIR/$1-ca.crt" -CAkey "$CERT_DIR/$1-ca.key" -CAcreateserial
+            openssl pkcs12 -export -name "$1" -passout "pass:$PW" -out "$CERT_DIR/$1.p12" \
+              -inkey "$CERT_DIR/$1.key" -in "$CERT_DIR/$1.crt" -certfile "$CERT_DIR/$1-ca.crt" \
+              -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1
+          }
+          cert ymplayer-author "YM Player CI"
+          cert ymplayer-dist "YM Player Dist"
           tizen security-profiles add -n ymplayer-ci \
             -a "$CERT_DIR/ymplayer-author.p12" -p "$PW" \
             -d "$CERT_DIR/ymplayer-dist.p12" -dp "$PW"
