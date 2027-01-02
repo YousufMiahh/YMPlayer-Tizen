@@ -176,12 +176,14 @@ describe('section stack model (TopBar.go)', () => {
 });
 
 describe('mountSection', () => {
-  it('slides the page in from the side you moved towards, then clears the pending direction', () => {
+  it('slides the page in from the side you moved towards, then clears the pending direction', async () => {
     setNavigator(() => {});
     topbar.go('home', 'settings');
     const { page } = mountSection(host, 'settings');
+    expect(page.style.opacity).toBe('0');
+    await new Promise((ok) => { setTimeout(ok, 80); }); // once it has been drawn
     expect(page.style.transition).toContain(`${topbar.PAGE_MS}ms`);
-    expect(page.style.transition).toContain('60ms');
+    expect(page.style.opacity).toBe('1');
     expect(_state().enterDirection).toBe(0);
     const again = mountSection(document.body, 'settings');
     expect(again.page.style.transition).toBe('');
@@ -198,6 +200,18 @@ describe('mountSection', () => {
     const s = mountSection(host, 'live');
     expect(document.activeElement).toBe(s.bar.tab('live'));
     expect(topbar.tabFocused()).toBe(true);
+  });
+
+  it('arriving by hovering, the highlight is lit from the first frame: no flash', () => {
+    vi.useFakeTimers();
+    setNavigator(() => {});
+    const { bar } = mountSection(host, 'home');
+    bar.tab('live').focus();
+    vi.advanceTimersByTime(DWELL_MS);
+    host.replaceChildren();
+    const face = mountSection(host, 'live').bar.el.querySelector('.tb-pill-face');
+    expect(face.style.opacity).toBe('1');
+    expect(face.style.transition).toBe('none');
   });
 
   it('the highlight shows on the focused tab and fades when focus leaves the bar', () => {

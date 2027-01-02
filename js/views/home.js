@@ -547,7 +547,11 @@ export function homeView() {
       else memoNow();
       root = rootEl;
       mounted = { remoteChanged };
-      const sec = mountSection(root, 'home', { tint: false, onDown: () => { const s = shelves()[0]; if (s) focusCard(placeOf(s), true); } });
+      // the top bar and the rows are one sheet, sliding behind the screen's edges
+      track = document.createElement('div');
+      track.className = 'home-track';
+      const arrange = (s) => { track.append(s.bar.el, s.page); s.el.appendChild(track); };
+      const sec = mountSection(root, 'home', { arrange, tint: false, onDown: () => { const s = shelves()[0]; if (s) focusCard(placeOf(s), true); } });
       bar = sec.bar; screen = sec.el;
       screen.dataset.ownScroll = '';
       const body = document.createElement('div');
@@ -557,11 +561,6 @@ export function homeView() {
       emptyEl = document.createElement('p'); emptyEl.className = 'home-empty'; emptyEl.hidden = true;
       body.append(localEl, remoteEl, emptyEl);
       sec.page.appendChild(body);
-      // the top bar and the rows are one sheet, sliding behind the screen's edges
-      track = document.createElement('div');
-      track.className = 'home-track';
-      track.append(bar.el, sec.page);
-      screen.appendChild(track);
       page = createMover(screen, track, true);
 
       peek = createHomePeek({
@@ -602,7 +601,7 @@ export function homeView() {
       if (resumed) {
         buildRemote();
         const saved = memo.focus;
-        page.to(memo.scrollTop, false);
+        page.to(tabFocused() ? 0 : memo.scrollTop, false);
         restoreFocus(saved);
         if ((!memo.newMovies || !memo.newSeries) && !memo.loadingNew) loadNewArrivals();
       } else {

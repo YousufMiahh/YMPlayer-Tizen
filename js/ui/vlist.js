@@ -189,7 +189,10 @@ export function createVList(o) {
     offsetOf(i) { return rowTop(Math.floor(i / cols)) - y; },
     isVisible(i) { const t = api.offsetOf(i); return t >= 0 && t + cellH <= viewH(); },
     scrollTo(v) { y = clampY(v); paint(); },
-    destroy() { for (const el of live.values()) el.remove(); live.clear(); body.remove(); },
+    destroy() {
+      if (!body.closest('.leaving')) { for (const el of live.values()) el.remove(); body.remove(); } // else it's fading out with its screen
+      live.clear();
+    },
   };
   measure();
   return api;

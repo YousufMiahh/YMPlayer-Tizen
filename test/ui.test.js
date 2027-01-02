@@ -210,7 +210,8 @@ describe('backdrop (Ambient)', () => {
     const host = bd.install(document.body);
     bd.setSection('movies');
     expect(bd.current()).toBe(bd.tone(bd.SECTION_COLORS.movies));
-    expect(host.querySelectorAll('.bd-layer').length).toBe(2);
+    expect(host.querySelectorAll('.bd-layer').length).toBe(1);
+    const shown = host.firstChild.style.background;
 
     bd.setSampler(async (url) => {
       if (url === 'bad') throw new Error('404');
@@ -218,6 +219,8 @@ describe('backdrop (Ambient)', () => {
     });
     await bd.tint('good');
     const green = bd.tone(0x00C800);
+    expect(host.querySelectorAll('.bd-layer').length).toBe(2); // the new colour over the old, which isn't touched
+    expect(host.firstChild.style.background).toBe(shown);
     expect(host.lastChild.style.transition).toContain(`${bd.FADE_MS}ms`);
     now = bd.FADE_MS / 2;
     expect(bd.current()).not.toBe(green); // mid-fade

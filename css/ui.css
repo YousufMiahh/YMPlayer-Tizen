@@ -9,6 +9,8 @@ body.video-on #backdrop { display: none; }
 /* ---------------------------------------------------------------- section screen + top bar */
 .section-screen { height: 100%; display: flex; flex-direction: column; }
 .section-page { position: relative; flex: 1; min-height: 0; }
+.section-screen.leaving { position: absolute !important; inset: 0; pointer-events: none; }
+.leaving .topbar { visibility: hidden; } /* the new screen's is in its place already */
 
 .topbar {
   flex: none;

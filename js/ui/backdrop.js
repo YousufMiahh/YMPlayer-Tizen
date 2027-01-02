@@ -2,8 +2,8 @@
 // the screen's colour at the top left and a neighbouring one at the bottom right, over near-black (or
 // near-white). It starts at the section's resting colour and cross-fades (700 ms) to the main colour of whatever artwork has focus.
 //
-// Two stacked layers are cross-faded with opacity. It
-// runs on the compositor instead of repainting 1920x1080 every frame.
+// Each new colour is a layer of its own that fades in over the last (the graphics chip does that, not
+// a repaint of 1920x1080 every frame). What's on the screen is never repainted: that is a flash.
 import { colors, isDark, accelDecel } from './theme.js';
 
 /** Resting colours per section (Ambient.java:21-22). Keys are the Tizen route names. */
@@ -164,7 +164,8 @@ export async function colorOf(url) {
 
 // ------------------------------------------------------------ the background itself
 
-let host = null; let layerA = null; let layerB = null;
+let host = null; let layers = []; // bottom to top; only the top one once it has faded in
+const MAX_LAYERS = 3; let waiting = null; let later = null;
 let base = SECTION_COLORS.home;
 let from = null; let to = null; let startedAt = 0;
 let lastUrl = null;
@@ -186,69 +187,73 @@ export function install(parent = document.body) {
   host = document.createElement('div');
   host.id = 'backdrop';
   host.setAttribute('aria-hidden', 'true');
-  layerA = document.createElement('div');
-  layerB = document.createElement('div');
-  layerA.className = 'bd-layer'; layerB.className = 'bd-layer';
-  host.append(layerA, layerB);
   parent.insertBefore(host, parent.firstChild);
-  if (to !== null) paint(to, null);
+  if (to !== null) paint(to, false);
   return host;
 }
 
 export function uninstall() {
   if (host) host.remove();
-  host = layerA = layerB = null;
+  for (const l of layers) clearTimeout(l.timer);
+  host = null; layers = []; waiting = null;
   cancelTint();
   from = to = lastUrl = null;
 }
 
-let settle = null;
-
-function paint(fromColor, target) {
+function paint(colour, fade) {
   if (!host) return;
-  clearTimeout(settle);
-  layerA.style.visibility = '';
-  layerA.style.background = gradient(fromColor);
-  if (target === null) {
-    layerB.style.transition = 'none';
-    layerB.style.opacity = '0';
-    layerB.style.visibility = 'hidden';
+  const el = document.createElement('div');
+  el.className = 'bd-layer';
+  el.style.background = gradient(colour);
+  const layer = { el, timer: null };
+  const under = layers;
+  const only = () => { // it covers the others now: one picture to draw, not several
+    const at = layers.indexOf(layer);
+    for (const l of layers.splice(0, at)) { clearTimeout(l.timer); l.el.remove(); }
+    if (waiting !== null) { const c = waiting; waiting = null; animateTo(c); }
+  };
+  if (!fade || !under.length) {
+    host.append(el); layers.push(layer); waiting = null;
+    only();
     return;
   }
-  layerB.style.visibility = '';
-  layerB.style.transition = 'none';
-  layerB.style.opacity = '0';
-  layerB.style.background = gradient(target);
-  void layerB.offsetWidth; // commit opacity 0 before fading in
-  layerB.style.transition = `opacity ${FADE_MS}ms var(--ease-std)`;
-  layerB.style.opacity = '1';
-  settle = setTimeout(() => { if (layerA) layerA.style.visibility = 'hidden'; }, FADE_MS + 100); // covered now: one picture to draw, not two
+  el.style.opacity = '0';
+  host.append(el); layers.push(layer);
+  void el.offsetWidth; // commit opacity 0 before fading in
+  el.style.transition = `opacity ${FADE_MS}ms var(--ease-std)`;
+  el.style.opacity = '1';
+  layer.timer = setTimeout(only, FADE_MS + 100);
 }
 
 function animateTo(target) {
   const now = current();
   if (now === null) { // first paint: no fade (Ambient.install without a hand-off)
     from = null; to = target;
-    paint(target, null);
+    paint(target, false);
     return;
   }
+  if (target === to) { waiting = null; return; }
+  if (layers.length >= MAX_LAYERS) { waiting = target; return; } // once one of these is done
+  waiting = null;
   from = now; to = target; startedAt = clock();
-  paint(from, target);
+  paint(target, true);
 }
 
 let tintTimer = null; let tintDone = null;
 /** Drop a tint that is still waiting (its promise resolves; nothing is fetched or painted). */
 function cancelTint() {
+  clearTimeout(later); later = null;
   clearTimeout(tintTimer); tintTimer = null;
   const d = tintDone; tintDone = null;
   if (d) d();
 }
 
 /** Switch to a section's resting colour, fading from whatever is showing (Ambient hand-off). */
-export function setSection(section) {
+export function setSection(section, delay = 0) {
   base = SECTION_COLORS[section] ?? SECTION_COLORS.home;
   lastUrl = null; cancelTint();
-  animateTo(tone(base));
+  if (delay && to !== null) later = setTimeout(() => { later = null; animateTo(tone(base)); }, delay);
+  else animateTo(tone(base));
 }
 
 /**
@@ -287,4 +292,4 @@ export function retheme() {
 }
 
 export const section = () => Object.keys(SECTION_COLORS).find((k) => SECTION_COLORS[k] === base);
-export const _reset = () => { cancelTint(); cache.clear(); failed.clear(); from = to = lastUrl = null; base = SECTION_COLORS.home; };
+export const _reset = () => { cancelTint(); waiting = null; cache.clear(); failed.clear(); from = to = lastUrl = null; base = SECTION_COLORS.home; };

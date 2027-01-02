@@ -17,9 +17,10 @@ export const DWELL_MS = 220;     // TopBar.java
 export const GLIDE_MS = 360;     // TopBar.java:271
 export const APPEAR_MS = 230;    // TopBar.java:265
 export const VANISH_MS = 160;    // TopBar.java:153
-export const PAGE_MS = 500;      // TopBar.java:344
-export const PAGE_DELAY_MS = 60;
-export const PAGE_SHIFT = u(64); // 89.6 px
+export const PAGE_MS = 320;      // the new page fades and settles in
+export const LEAVE_MS = 200;     // while the old one fades out
+export const PAGE_SHIFT = u(28);
+export const COLOUR_AFTER_MS = 360; // the background changes colour once the page is in place, not during
 const CLOCK_MS = 15000;
 
 const KEY_LEFT = 37; const KEY_UP = 38; const KEY_RIGHT = 39; const KEY_DOWN = 40; const KEY_ENTER = 13;
@@ -49,6 +50,7 @@ export function go(current, target, byHover = false) {
   enterDirection = order(target) > order(current) ? 1 : -1;
   glideHandoff = byHover;
   pendingTab = byHover ? target : null;
+  router.keepOld();
   navigate(current, target);
 }
 
@@ -57,6 +59,7 @@ export function prepareBack() {
   enterDirection = -1;
   glideHandoff = false;
   pendingTab = null;
+  router.keepOld();
 }
 
 /** True while one of the top tabs has focus (screens then don't grab focus for their content). */
@@ -117,11 +120,15 @@ export function createTopBar(current, opts = {}) {
     const tx = tabs.offsetLeft + tab.offsetLeft; const tw = tab.offsetWidth;
     pill.style.top = `${tabs.offsetTop + tab.offsetTop}px`;
     pill.style.height = `${tab.offsetHeight}px`;
-    let fx;
+    let fx; const carried = !glide.shown && lastX >= 0 && glideHandoff; // it was lit on the last screen: it stays lit
     if (glide.shown) { fx = glide.x; } else if (lastX >= 0 && glideHandoff) {
       glideHandoff = false; fx = lastX;
     } else { fx = tx; }
-    if (!glide.shown) {
+    if (carried) {
+      pillFace.style.transition = 'none';
+      pillFace.style.opacity = '1';
+      pillFace.style.transform = 'none';
+    } else if (!glide.shown) {
       const s = fx === tx ? 0.92 : 1;
       pillFace.style.transition = 'none';
       pillFace.style.opacity = '0';
@@ -224,18 +231,29 @@ export function createTopBar(current, opts = {}) {
   };
 }
 
-/** Fade + slide a page in after a tab switch (the bar itself stays still). */
-export function animateIn(page) {
+/** After the new page has been laid out and drawn once: building it is the slow part, and nothing should be moving then. */
+function afterDrawn(fn) {
+  const raf = globalThis.requestAnimationFrame;
+  if (raf) raf(() => raf(fn)); else setTimeout(fn, 32);
+}
+
+/** Fade a page in after a tab switch, with a small slide, as the old one fades out (the bar itself stays still). */
+export function animateIn(page, old = null) {
   const dir = enterDirection;
   enterDirection = 0;
-  if (!dir || !page) return false;
+  if (!dir || !page) { if (old) old.remove(); return false; }
   page.style.transition = 'none';
   page.style.opacity = '0';
   page.style.transform = `translateX(${dir * PAGE_SHIFT}px)`;
-  void page.offsetWidth;
-  page.style.transition = `opacity ${PAGE_MS}ms var(--ease-out) ${PAGE_DELAY_MS}ms, transform ${PAGE_MS}ms var(--ease-out) ${PAGE_DELAY_MS}ms`;
-  page.style.opacity = '1';
-  page.style.transform = 'none';
+  afterDrawn(() => {
+    page.style.transition = `opacity ${PAGE_MS}ms var(--ease-std), transform ${PAGE_MS}ms var(--ease-out)`;
+    page.style.opacity = '1';
+    page.style.transform = 'none';
+    if (!old) return;
+    old.style.transition = `opacity ${LEAVE_MS}ms var(--ease-std)`;
+    old.style.opacity = '0';
+    setTimeout(() => old.remove(), LEAVE_MS + 40);
+  });
   return true;
 }
 
@@ -251,10 +269,12 @@ export function mountSection(root, current, opts = {}) {
   const page = document.createElement('div');
   page.className = 'section-page';
   el.append(bar.el, page);
-  root.appendChild(el);
-  backdrop.setSection(current);
+  if (opts.arrange) opts.arrange({ bar, page, el }); // before anything has the focus: moving the bar afterwards would lose it
+  const old = root.querySelector(':scope > .leaving'); // the screen we came from
+  root.insertBefore(el, old);
+  backdrop.setSection(current, enterDirection ? COLOUR_AFTER_MS : 0);
   bar.claimFocus();
-  animateIn(page);
+  animateIn(page, old);
   if (opts.tint !== false) page.addEventListener('focusin', (e) => {
     const art = e.target.closest && e.target.closest('[data-art]');
     if (art && art.dataset.art) backdrop.tint(art.dataset.art);

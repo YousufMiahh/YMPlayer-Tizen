@@ -285,7 +285,3 @@ body.video-on .toast { bottom: calc(230 * var(--u)); } /* clear of the controls 
 
 /* "This video is playing in 4K" at the top of Audio & Subtitles */
 .tp-quality { color: var(--text); font-weight: 500; padding-bottom: 0; }
-.search .s-speak { width: 100%; flex: none; margin-top: calc(10 * var(--u)); }
-.search .s-box:focus { background: rgba(0,0,0,.28); color: var(--text); box-shadow: inset 0 0 0 calc(2 * var(--u)) var(--ring); caret-color: auto; }
-.search .s-box:focus::placeholder { color: var(--text3); }
-html.light .search .s-box:focus { background: rgba(0,0,0,.08); }

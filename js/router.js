@@ -8,6 +8,7 @@ export function createRouter() {
   const stack = []; // { name, params, view }
   let root = null;
   let onExit = null;
+  let keep = false;
 
   function createView(name) {
     const view = factories.get(name)();
@@ -33,12 +34,23 @@ export function createRouter() {
     if (!top || !top.view) return;
     const view = top.view;
     top.view = null;
+    const old = keep ? root.querySelector(':scope > :not(.leaving)') : null; // the next screen fades it out (topbar.js): until then it's only a picture
+    keep = false;
+    if (old) old.classList.add('leaving');
     try { view.unmount(); } catch (err) { console.error(`View "${top.name}" unmount failed`, err); }
     coach.dismiss(); // whatever the view did (or threw): its tutorial overlay goes with it
-    root.replaceChildren();
+    if (old) {
+      const a = document.activeElement;
+      if (a && old.contains(a)) a.blur();
+      old.setAttribute('inert', '');
+      for (const c of [...root.children]) if (c !== old) c.remove();
+      setTimeout(() => old.remove(), 1500); // whatever happens
+    } else root.replaceChildren();
   }
 
   return {
+    /** The next change of screen leaves the old one's picture in place, for a fade between the two. */
+    keepOld() { keep = true; },
     init(rootEl, opts = {}) {
       this.reset();
       root = rootEl;
