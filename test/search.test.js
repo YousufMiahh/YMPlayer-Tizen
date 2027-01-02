@@ -65,6 +65,29 @@ describe('Search screen', () => {
     expect(status()).toBe(IDLE);
   });
 
+  it('Speak to search opens the TV\'s own keyboard once; what is said goes to the results by itself', async () => {
+    const b = root.querySelector('.s-speak');
+    b.focus(); key(13);
+    expect(document.activeElement).toBe(box());
+    expect(box().readOnly).toBe(false);
+    expect(status()).toMatch(/Hold the microphone/);
+    key(13, { repeat: true }); // the press that opened it, still held
+    expect(document.activeElement).toBe(box());
+    await type('bbc one'); // all at once: spoken
+    await tick(1700);
+    expect(document.activeElement.classList.contains('card')).toBe(true);
+    expect(box().readOnly).toBe(true);
+    b.focus(); key(13); // and typed instead, one letter at a time: nothing happens until Done
+    for (const q of ['h', 'he', 'hea', 'heat']) await type(q);
+    await tick(1900);
+    expect(document.activeElement).toBe(box());
+    key(65376); await tick(20);
+    expect(document.activeElement.querySelector('.title').textContent).toBe('Heat');
+    b.focus(); key(13); key(10009);
+    expect(document.activeElement).toBe(b);
+    expect(box().readOnly).toBe(true);
+  }, 15000);
+
   it('says "Getting your library ready…" until every list is in, then "Searching…" while one is missing', () => {
     expect(statusText('', [true, false, true], [0, 0, 0])).toBe(LOADING);
     expect(statusText('bb', [true, false, true], [0, 0, 0])).toBe(SEARCHING);

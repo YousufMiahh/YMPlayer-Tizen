@@ -741,6 +741,10 @@ const SCREENS = {
     seed: true,
     steps: async (page) => { await openSearch(page, 'g'); },
   },
+  'search-speak': { // the TV's own keyboard (not drawn here) takes dictation into the box
+    seed: true,
+    steps: async (page) => { await openSearch(page, ''); await page.evaluate(() => document.querySelector('.s-speak').focus()); await press(page, 'Enter'); await wait(500); },
+  },
   'search-fav': { // Hold OK on a result: favourite toggled, toast
     seed: true,
     steps: async (page) => { await openSearch(page, 'gold'); await press(page, 'Enter'); await wait(500); await press(page, 'ArrowDown'); await holdOk(page); await wait(400); },

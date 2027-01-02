@@ -142,7 +142,7 @@ export function settingsView() {
     if (!store.syncEnabled()) return 'Off';
     const st = sync.status();
     if (!st) return 'Not synced yet';
-    if (!st.ok) return "Couldn't reach the sync server";
+    if (!st.ok) return /HTTP 5|abort/i.test(st.error || '') ? 'The sync server is having trouble. Trying again soon' : "Couldn't reach the sync server";
     const min = Math.floor((Date.now() - st.at) / 60000);
     return min < 1 ? 'Synced just now' : min < 60 ? `Synced ${min} min ago` : `Synced ${Math.floor(min / 60)} h ago`;
   }

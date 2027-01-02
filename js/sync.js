@@ -181,9 +181,13 @@ export const configured = () => !!(SURL && SKEY);
 async function rpc(fn, body) {
   const headers = { apikey: SKEY, 'Content-Type': 'application/json' };
   if (SKEY.startsWith('eyJ')) headers.Authorization = `Bearer ${SKEY}`;
-  const r = await fetch(`${SURL.replace(/\/+$/, '')}/rest/v1/rpc/${fn}`, { method: 'POST', headers, body: JSON.stringify(body) });
-  if (!r.ok) throw new Error(`sync ${fn}: HTTP ${r.status}`);
-  return r.json();
+  const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+  const giveUp = ctl && setTimeout(() => ctl.abort(), 30000); // or one stuck request would hold up every sync after it
+  try {
+    const r = await fetch(`${SURL.replace(/\/+$/, '')}/rest/v1/rpc/${fn}`, { method: 'POST', headers, body: JSON.stringify(body), ...(ctl ? { signal: ctl.signal } : {}) });
+    if (!r.ok) throw new Error(`sync ${fn}: HTTP ${r.status}`);
+    return await r.json();
+  } finally { clearTimeout(giveUp); }
 }
 
 // ================================================================ running it
@@ -249,27 +253,34 @@ async function once() {
       const changedHere = writeLocal(core.toState(doc), prev);
       setJson(`${n}sync_shadow`, doc);
       setStatus({ ok: true, at: Date.now() });
+      fails = 0;
       if (changedHere) for (const fn of listeners) { try { fn(); } catch (e) { console.error(e); } }
       return changedHere;
     }
     setStatus({ ok: false, at: Date.now(), error: 'busy' });
   } catch (e) {
     console.warn('sync failed', e);
+    fails += 1; failedAt = Date.now();
     setStatus({ ok: false, at: Date.now(), error: String(e && e.message || e) });
   }
   return false;
 }
 
+/** After a failure, automatic syncs wait longer each time (a minute, two… up to ten): a server in trouble isn't helped by being asked over and over. */
+let fails = 0; let failedAt = 0;
+const holdingOff = () => fails > 0 && Date.now() - failedAt < Math.min(600000, 30000 * 2 ** Math.min(5, fails));
+const auto = () => { if (!holdingOff()) syncNow(); };
+
 /** A sync a few seconds from now (many quick changes become one). */
 export function soon(ms = 4000) {
   clearTimeout(timer);
-  timer = setTimeout(() => { timer = null; syncNow(); }, ms);
+  timer = setTimeout(() => { timer = null; auto(); }, ms);
 }
 
 /** A sync within a while, without putting off one already due (for resume points while playing). */
 export function later(ms = 20000) {
   if (timer) return;
-  timer = setTimeout(() => { timer = null; syncNow(); }, ms);
+  timer = setTimeout(() => { timer = null; auto(); }, ms);
 }
 
 /** Starts listening to this TV's changes (once, at launch). */
@@ -282,7 +293,7 @@ export function start() {
     document.addEventListener('visibilitychange', () => { if (!document.hidden) soon(500); else if (timer) { clearTimeout(timer); timer = null; syncNow(); } });
   }
   // another device's changes show within half a minute while YM Player is on screen
-  setInterval(() => { if (!globalThis.document || !document.hidden) syncNow(); }, 30000);
+  setInterval(() => { if (!globalThis.document || !document.hidden) auto(); }, 30000);
 }
 
 /** Forgets what was last synced for this account (after signing out or a new login). */

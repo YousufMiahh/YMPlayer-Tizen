@@ -180,6 +180,26 @@ describe('sync between two devices', () => {
     localStorage.clear();
   });
 
+  it('a server in trouble is said to be, and left alone for longer and longer', async () => {
+    use('a'); login();
+    const asked = vi.fn(async () => ({ ok: false, status: 504 }));
+    globalThis.fetch = asked;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      await sync.syncNow(); await sync.syncNow();
+      expect(asked).toHaveBeenCalledTimes(2); // Sync Now always asks
+      expect(sync.status().error).toMatch(/HTTP 504/);
+      sync.soon(1000); await vi.advanceTimersByTimeAsync(1100);
+      expect(asked).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(121000);
+      sync.soon(1000); await vi.advanceTimersByTimeAsync(1100);
+      expect(asked).toHaveBeenCalledTimes(3);
+      globalThis.fetch = server.fetch;
+      await sync.syncNow();
+      expect(sync.status().ok).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('favourites, positions, watched and hidden categories reach the other device', async () => {
     use('a'); login();
     store.toggleFav({ type: 'movie', id: '7', name: 'Seven' });

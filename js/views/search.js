@@ -38,6 +38,7 @@ export const DEBOUNCE_MS = 120;
 /** What fits on the screen goes in at once; the rest a few at a time once you've stopped typing. */
 export const FIRST_CARDS = 6; export const MORE_AFTER_MS = 350; export const MORE_EVERY_MS = 30; const MORE_CARDS = 4;
 export const IDLE = 'Type to search everything';
+export const SPEAK = 'Hold the microphone button on your remote and say what to find';
 export const LOADING = 'Getting your library ready…';
 export const SEARCHING = 'Searching…';
 export const noResults = (q) => `No results for "${q}"`;
@@ -95,6 +96,7 @@ export function searchView() {
   let ready = [false, false, false]; let found = [0, 0, 0]; let hits = [[], [], []];
   let doneMask = 0; let hitMask = 0; const last = {}; let right; let fresh = new Set();
   let holdTimer = null; let held = false; let holdCard = null; let holdAt = 0;
+  let speakBtn; let dictating = false; let heard = false; let lengthBefore = 0; let saidTimer = null;
   const listeners = [];
   const listen = (el, ev, fn) => { el.addEventListener(ev, fn); listeners.push([el, ev, fn]); };
   const alive = () => !!root;
@@ -111,7 +113,49 @@ export function searchView() {
 
   function updateStatus() {
     const looking = [0, 1, 2].some((i) => shows(i) && !(doneMask & (1 << i)));
-    statusEl.textContent = statusText(query(), ready, found, looking, slots.some((x) => x.children.length));
+    statusEl.textContent = dictating && query().length < 2 ? SPEAK : statusText(query(), ready, found, looking, slots.some((x) => x.children.length));
+  }
+
+  /**
+   * The TV's own keyboard takes dictation: with it open, holding the remote's microphone types what
+   * you say. So this opens it on the search box, once; after that the box only shows what's typed again.
+   */
+  function dictate() {
+    dictating = true; heard = false; lengthBefore = 0;
+    if (box.value) { box.value = ''; search(); }
+    box.readOnly = false; box.tabIndex = 0; box.removeAttribute('inputmode');
+    updateStatus();
+    box.focus({ preventScroll: true });
+  }
+
+  function endDictation() {
+    if (!dictating) return;
+    dictating = false;
+    clearTimeout(saidTimer);
+    box.readOnly = true; box.tabIndex = -1; box.setAttribute('inputmode', 'none');
+    updateStatus();
+  }
+
+  /** Onto what was found (this closes the TV's keyboard). */
+  function finishDictation() {
+    clearTimeout(timer);
+    search().then(() => {
+      if (!root || !dictating) return;
+      const c = firstCard();
+      if (c) focusCard(c); else speakBtn.focus({ preventScroll: true });
+      endDictation();
+    });
+  }
+
+  /** Several letters at once were spoken, not typed: when no more come, show what was found. */
+  function dictated() {
+    if (!dictating) return;
+    const n = box.value.length;
+    if (n - lengthBefore >= 3) heard = true;
+    if (!n) heard = false;
+    lengthBefore = n;
+    clearTimeout(saidTimer);
+    if (heard) saidTimer = setTimeout(finishDictation, 1800);
   }
 
   /** SearchActivity.setFilter: one type shows its results as a full-width grid. */
@@ -323,7 +367,9 @@ export function searchView() {
       keys = createKeypad(box, { cols: 7 });
       const left = document.createElement('div');
       left.className = 's-left';
-      left.append(box, keys.el);
+      speakBtn = document.createElement('button');
+      speakBtn.type = 'button'; speakBtn.className = 'kp-key kp-wide s-speak'; speakBtn.textContent = 'Speak to search';
+      left.append(box, keys.el, speakBtn);
       right = document.createElement('div');
       right.className = 's-right';
       right.append(chipRow, statusEl, ...slots);
@@ -334,7 +380,9 @@ export function searchView() {
       if (st.query) box.value = st.query;
       paintChips();
 
-      listen(box, 'input', () => { clearTimeout(timer); timer = setTimeout(search, DEBOUNCE_MS); });
+      listen(box, 'input', () => { clearTimeout(timer); timer = setTimeout(search, DEBOUNCE_MS); dictated(); });
+      listen(box, 'blur', endDictation);
+      listen(speakBtn, 'click', dictate);
       listen(chipRow, 'click', (e) => {
         const c = e.target.closest('[data-chip]');
         if (c) setFilter(Number(c.dataset.chip));
@@ -364,6 +412,11 @@ export function searchView() {
     onKey(e) {
       const k = e.keyCode; const f = active();
       if (!root || !f || !root.contains(f)) return false;
+      if (f === speakBtn && k === K.ENTER) { e.preventDefault(); if (!e.repeat) dictate(); return true; }
+      if (f === box && dictating) {
+        if (k === K.ENTER || k === K.IME_DONE) { e.preventDefault(); if (!e.repeat) finishDictation(); return true; }
+        if (k === K.IME_CANCEL || k === K.BACK || k === K.ESC) { e.preventDefault(); speakBtn.focus({ preventScroll: true }); return true; }
+      }
       if (keys.handleKey(e)) return true;
       if (!f.classList.contains('card')) return false;
       if (k === K.MENU) { e.preventDefault(); menu(f); return true; }
@@ -393,7 +446,7 @@ export function searchView() {
       if (root && screen) remember();
       token++;
       cancelTour(); coach.dismiss();
-      clearTimeout(timer); clearTimeout(holdTimer);
+      clearTimeout(timer); clearTimeout(holdTimer); clearTimeout(saidTimer); dictating = false;
       for (const [el, ev, fn] of listeners) el.removeEventListener(ev, fn);
       listeners.length = 0;
       root = screen = bar = box = chipRow = statusEl = slots = null;
